@@ -1,5 +1,6 @@
 // The shared test helpers that are not tested where they are used: eventually, padded, send_live,
-// advance_in_steps, float32_reply, measurement_index, rising_block and HandedOn.
+// advance_in_steps, float32_reply, measurement_index, rising_block, HandedOn, events_named,
+// first_event and admitted.
 
 #include <gmock/gmock.h>
 #include <gtest/gtest-spi.h>
@@ -7,10 +8,14 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <nlohmann/json.hpp>  // IWYU pragma: keep (the definition of json)
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -25,7 +30,9 @@
 #include "openscope/measurement.hpp"
 #include "openscope/sample_block.hpp"
 #include "openscope/sample_clock.hpp"
+#include "openscope/server/scpi_server.hpp"
 #include "scpi_session.hpp"
+#include "server_fixture.hpp"
 
 namespace openscope::test {
 namespace {
@@ -142,6 +149,48 @@ TEST(MeasurementIndexTest, FailsTheTestForAnUnknownMnemonic) {
 
   EXPECT_NONFATAL_FAILURE(index = measurement_index("FREQ"), "no measurement FREQ");
   EXPECT_EQ(index, measurements().size());
+}
+
+TEST(ServerEventsTest, EventsNamedKeepsThoseOfTheNameInOrderAndFirstEventTakesTheFirst) {
+  const std::vector<nlohmann::json> events = {{{"event", "connect"}, {"session", 1}},
+                                              {{"event", "refuse"}, {"session", 2}},
+                                              {{"event", "connect"}, {"session", 3}}};
+
+  const std::vector<nlohmann::json> connects = events_named(events, "connect");
+
+  ASSERT_EQ(connects.size(), 2U);
+  EXPECT_EQ(connects[0]["session"], 1);
+  EXPECT_EQ(connects[1]["session"], 3);
+  EXPECT_EQ(first_event(events, "connect")["session"], 1);
+  EXPECT_TRUE(first_event(events, "disconnect").is_null());
+}
+
+TEST(ServerEventsTest, ParseEventsReadsOneObjectPerLineAndSkipsOtherText) {
+  const std::vector<nlohmann::json> events = parse_events(
+      "Usage: openscope-engine\n{\"event\":\"listening\",\"port\":5025}\n[1]\n\n"
+      "{\"event\":\"stopping\"}\n");
+
+  ASSERT_EQ(events.size(), 2U);
+  EXPECT_EQ(events[0]["port"], 5025);
+  EXPECT_EQ(events[1]["event"], "stopping");
+}
+
+/// A client every server admits on its second try, counting the clients made.
+struct SecondTryClient {
+  explicit SecondTryClient(std::uint16_t /*port*/) { ++made; }
+  [[nodiscard]] static std::optional<std::string> query(std::string_view /*line*/) {
+    return made % 2 == 0 ? std::optional<std::string>("OpenScope") : std::nullopt;
+  }
+  static inline int made = 0;
+};
+
+TEST(AdmittedTest, RetriesUntilAClientIsAdmittedAndAllAdmittedFillsTheServer) {
+  SecondTryClient::made = 0;
+
+  EXPECT_NE(admitted<SecondTryClient>(0), nullptr);
+  EXPECT_EQ(SecondTryClient::made, 2);
+  EXPECT_EQ(all_admitted<SecondTryClient>(0).size(), ScpiServer::kMaxClients);
+  EXPECT_EQ(SecondTryClient::made, 2 + 2 * static_cast<int>(ScpiServer::kMaxClients));
 }
 
 }  // namespace

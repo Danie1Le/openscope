@@ -21,6 +21,7 @@
 #include "openscope/server/server_options.hpp"
 #include "openscope/server/session_link.hpp"
 #include "openscope/server/tcp_connection.hpp"
+#include "openscope/server/websocket_connection.hpp"
 
 namespace openscope {
 
@@ -73,8 +74,13 @@ ScpiServer::ScpiServer(asio::io_context& io, Instrument& instrument, const Serve
       context_{.instrument = &instrument,
                .execution = &execution_,
                .log = &log,
-               .idle_timeout = options.idle_timeout} {
-  log.write("listening", {{"address", options.address}, {"port", port_}});
+               .idle_timeout = options.idle_timeout},
+      transport_(options.transport),
+      allowed_origins_(options.allowed_origins) {
+  log.write("listening",
+            {{"address", options.address},
+             {"port", port_},
+             {"transport", transport_ == Transport::kWebSocket ? "websocket" : "tcp"}});
   accept();
 }
 
@@ -131,8 +137,13 @@ void ScpiServer::admit(tcp::socket socket) {
     log_refusal(*context_.log, peer, "too many clients");
     return;
   }
-  const std::shared_ptr<Connection> connection =
-      std::make_shared<TcpConnection>(context_, std::move(socket), std::move(peer));
+  std::shared_ptr<Connection> connection;
+  if (transport_ == Transport::kWebSocket) {
+    connection = std::make_shared<WebSocketConnection>(context_, allowed_origins_,
+                                                       std::move(socket), std::move(peer));
+  } else {
+    connection = std::make_shared<TcpConnection>(context_, std::move(socket), std::move(peer));
+  }
   connections_.push_back(connection);
   connection->start();
 }

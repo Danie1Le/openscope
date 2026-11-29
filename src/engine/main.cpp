@@ -1,5 +1,5 @@
-// openscope-engine: runs the instrument live and serves SCPI over TCP until SIGINT or SIGTERM
-// (#13). `openscope-engine --help` lists the options.
+// openscope-engine: runs the instrument live and serves SCPI over TCP (#13), and over WebSocket
+// with --ws-port (#90), until SIGINT or SIGTERM. `openscope-engine --help` lists the options.
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/signal_set.hpp>
@@ -17,7 +17,6 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -26,6 +25,7 @@
 #include "openscope/live_pipeline.hpp"
 #include "openscope/server/json_log.hpp"
 #include "openscope/server/scpi_server.hpp"
+#include "openscope/server/server_options.hpp"
 
 namespace {
 
@@ -92,11 +92,12 @@ int run(std::span<char*> arguments, openscope::JsonLog& log) {
     return 0;
   }
 
-  // Destroyed in reverse: the pipeline's threads stop first, so no reply is posted while the server
-  // ends its Sessions, and both go before the io_context replies are posted to.
+  // Destroyed in reverse: the pipeline's threads stop first, so no reply is posted while the
+  // servers end their Sessions, and all go before the io_context replies are posted to.
   boost::asio::io_context io;
   openscope::Instrument instrument(options.seed);
   std::optional<openscope::ScpiServer> server;
+  std::optional<openscope::ScpiServer> websocket_server;
   std::optional<openscope::LivePipeline> live;
   // Caught from here on, so a signal while the engine starts still stops it cleanly: io.run()
   // handles it at once, and only once the pipeline below runs, so `stopping` always has its counts.
@@ -111,13 +112,21 @@ int run(std::span<char*> arguments, openscope::JsonLog& log) {
       io.stop();
     }
   });
-  try {
-    server.emplace(io, instrument, options.server, log);
-  } catch (const boost::system::system_error& error) {
-    const std::string message =
-        std::format("cannot listen on {} port {}: {}", options.server.address, options.server.port,
-                    error.code().message());
-    log.write("error", {{"error", message}});
+  // Starts a server in `slot` listening as `where` says; logs why not and returns false if it
+  // cannot.
+  const auto start_server = [&](std::optional<openscope::ScpiServer>& slot,
+                                const openscope::ServerOptions& where) {
+    try {
+      slot.emplace(io, instrument, where, log);
+      return true;
+    } catch (const boost::system::system_error& error) {
+      log.write("error", {{"error", std::format("cannot listen on {} port {}: {}", where.address,
+                                                where.port, error.code().message())}});
+      return false;
+    }
+  };
+  if (!start_server(server, options.server) ||
+      (options.websocket && !start_server(websocket_server, *options.websocket))) {
     return 1;
   }
   live.emplace(instrument);

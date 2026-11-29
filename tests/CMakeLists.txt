@@ -12,7 +12,7 @@ add_executable(openscope_tests acquisition_test.cpp ascii_test.cpp block_assembl
   run_control_test.cpp running_statistics_test.cpp scpi_server_test.cpp session_link_test.cpp
   session_test.cpp
   settings_test.cpp spsc_ring_buffer_test.cpp statistics_commands_test.cpp test_helpers_test.cpp
-  timing_measurement_test.cpp trigger_test.cpp waveform_test.cpp)
+  timing_measurement_test.cpp trigger_test.cpp waveform_test.cpp websocket_server_test.cpp)
 target_link_libraries(openscope_tests PRIVATE openscope openscope_engine openscope_server
   openscope_warnings GTest::gmock_main Threads::Threads)
 # engine_test.cpp runs the engine binary.

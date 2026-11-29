@@ -6,17 +6,27 @@ Examples in the grammar sections may use commands that later releases add to sho
 
 ## Connecting
 
-The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource `TCPIP0::localhost::5025::SOCKET`); its command-line options change the address, port and idle timeout.
+The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource `TCPIP0::localhost::5025::SOCKET`); its command-line options change the address, port and idle timeout. With `--ws-port` it also serves the same SCPI over [WebSocket](#websocket), for the web display. The rules below hold for both transports; the WebSocket section adds what differs.
 
 - Each connection is one Session with its own error queue, waveform-transfer and FFT settings.
 - A connection's lines run in the order they arrive, each once the one before it has replied. A reply is one line ending in `\n`. Lines that do not reply send nothing back.
-- At most 8 connections are served at once. A further connection is closed as soon as it is accepted, without a reply. Clients can therefore hold every slot on purpose, with connections that keep sending commands or that wait on `*OPC?` or `*WAI` for a Single that never ends (Normal trigger mode, no trigger); new connections, including one that would send `STOP`, are then refused until one of them disconnects or the engine restarts.
+- At most 8 connections are served at once on each transport. A further connection is closed as soon as it is accepted, without a reply. Clients can therefore hold every slot on purpose, with connections that keep sending commands or that wait on `*OPC?` or `*WAI` for a Single that never ends (Normal trigger mode, no trigger); new connections, including one that would send `STOP`, are then refused until one of them disconnects or the engine restarts.
 - A connection with no command and no reply for the idle timeout (300 s by default) is closed. A partial line does not count as a command. A Session waiting on `*OPC?` or `*WAI` is never idle.
 - Closing the connection ends the Session at once: a line still waiting on `*OPC?` or `*WAI` is dropped, and lines not yet run are not run. Keep the connection open until every reply has been read.
 - A client that sends 4 KB or more behind a line waiting on `*OPC?` or `*WAI` and then disconnects is noticed only when that line ends (the Single completes, or any connection sends `STOP`, `RUN` or `*RST`).
 - TCP keepalive probes a silent connection after 30 s, 3 times 5 s apart: a client whose host loses power or network, sending no FIN or RST, is closed within about 45 s, even while it waits on `*OPC?` (unless it sent 4 KB or more behind that line, as above).
 - No command runs a program or reads or writes a file.
-- The engine logs connects, refused connections, disconnects (with the reason), over-long lines and I/O errors to standard error, one JSON object per line.
+- The engine logs connects, refused connections, disconnects (with the reason), over-long lines and I/O errors to standard error, one JSON object per line. The `listening` event names the `transport`: `tcp` or `websocket`.
+
+### WebSocket
+
+Started with `--ws-port <port>`, the engine also accepts WebSocket connections on that port, at the same address and with the same idle timeout (ADR 0001). The web display drives the instrument this way, with the same SCPI text through the same parser and command tree; nothing else is served.
+
+- **Upgrade and Origin check.** A connection starts with a WebSocket upgrade request (RFC 6455) on any path. It must carry exactly one `Origin` header, equal byte for byte to one of the allowed origins: those given with `--ws-origin`, which can be repeated, or by default `http://localhost:5173` and `http://127.0.0.1:5173`, the web display's dev server. A request with no `Origin`, with two, or with any other value is answered `403 Forbidden` and closed, so a page on another site cannot drive the instrument through the user's browser (cross-site WebSocket hijacking). Any other HTTP request is answered `400 Bad Request` and closed. Both are logged as `refuse` events with the reason (and the `Origin` received, for a 403); a connection only becomes a Session, with a `connect` event, once its upgrade is accepted.
+- **Lines.** Each text message is one line, without its terminator: a trailing `\n` or `\r\n` is dropped if present. A `\n` anywhere else in the message is a syntax error (`-102`), as inside a line. A line over 4096 bytes queues `-363`, as over TCP.
+- **Replies.** Each line that has a reply gets exactly one binary message back, holding the bytes a TCP client gets without the final `\n` (a `WAV:DATA?` block arrives whole, every byte as sent). A line without a reply sends nothing.
+- **Closing.** A binary message from the client closes the connection with status 1003 (unsupported data), and a message longer than 4098 bytes (a 4096-byte line and its `\r\n`) with 1009 (message too big). A text message that is not valid UTF-8 closes it with 1007, as RFC 6455 requires. The Session ends at once in each case, dropping a line still waiting on `*OPC?` or `*WAI`. A connection that stays idle is closed without a close frame (a browser reports 1006), as is one the engine refuses for the client limit, before its upgrade.
+- **Limits.** As over TCP, counted apart from the TCP connections: at most 8 WebSocket connections, the idle timeout (which also bounds an upgrade request that never completes and a closing handshake the client never answers), and a disconnect ends the Session at once. As over TCP, a client that sends 4 KB or more of messages behind a line waiting on `*OPC?` or `*WAI` and then disconnects is noticed only when that line ends.
 
 ## Lines
 
