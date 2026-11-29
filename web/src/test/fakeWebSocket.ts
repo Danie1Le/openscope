@@ -17,8 +17,6 @@ export class FakeWebSocket implements WebSocketLike {
   readonly sent: string[] = [];
   /** The code and reason the client closed with, once it has. */
   closedWith: { code?: number | undefined; reason?: string | undefined } | null = null;
-  /** Called in a microtask after each line is sent, to answer it as the engine would. */
-  respond: ((line: string) => void) | null = null;
   readonly #listeners = new Map<string, Listener[]>();
 
   constructor(readonly url: string) {}
@@ -30,9 +28,6 @@ export class FakeWebSocket implements WebSocketLike {
   send(data: string): void {
     if (this.closedWith !== null) throw new Error("send() on a closed FakeWebSocket");
     this.sent.push(data);
-    queueMicrotask(() => {
-      if (this.closedWith === null) this.respond?.(data);
-    });
   }
 
   close(code?: number, reason?: string): void {
