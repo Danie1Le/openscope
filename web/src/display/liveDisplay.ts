@@ -56,6 +56,13 @@ export interface DisplayMetrics {
   readonly roundTripMs: number | null;
 }
 
+declare global {
+  interface Window {
+    /** The display's metrics, which App defines and the end-to-end test reads (#91). */
+    readonly __openscopeMetrics?: DisplayMetrics;
+  }
+}
+
 /** What a LiveDisplay draws with; the rest are test seams with browser defaults. */
 export interface LiveDisplayOptions {
   /** Draws one frame's waveforms. */
