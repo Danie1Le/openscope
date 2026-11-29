@@ -148,6 +148,26 @@ describe("LiveDisplay.connect", () => {
     });
   });
 
+  it("starts the delay and frame-rate statistics afresh on each connection", async () => {
+    const live = await connected();
+    engine.socket.respond = null; // Answer the first frame line only.
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    await vi.advanceTimersByTimeAsync(500);
+    animate(); // One frame drawn 500 ms late, on the old connection's clock offset.
+    animate();
+    expect(live.metrics().delayMs?.max).toBe(500.5);
+    const reconnecting = live.connect(URL);
+    expect(live.metrics()).toMatchObject({ frames: 0, delayMs: null, framesPerSecond: 0 });
+    await vi.advanceTimersByTimeAsync(4 * REPLY_MS);
+    await reconnecting;
+    for (let frame = 0; frame < 5; frame += 1) {
+      await vi.advanceTimersByTimeAsync(16);
+      animate();
+    }
+    expect(live.metrics().delayMs?.max).toBeLessThan(16);
+    expect(live.metrics().framesPerSecond).toBeCloseTo(1000 / 16, 6);
+  });
+
   it("closes the previous connection when it connects again", async () => {
     const live = await connected();
     const first = engine;

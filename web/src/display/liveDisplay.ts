@@ -97,8 +97,8 @@ export class LiveDisplay {
   #frames = 0;
   #errorFrames = 0;
   #framesPerSecond = 0;
-  readonly #frameRate = new FrameRate();
-  readonly #delays = new RollingStats(DELAYS_KEPT);
+  #frameRate = new FrameRate();
+  #delays = new RollingStats(DELAYS_KEPT);
 
   constructor(options: LiveDisplayOptions) {
     this.#draw = options.draw;
@@ -134,6 +134,8 @@ export class LiveDisplay {
     this.#clock = null;
     this.#frames = 0;
     this.#errorFrames = 0;
+    this.#frameRate = new FrameRate();
+    this.#delays = new RollingStats(DELAYS_KEPT);
     this.#update({ connection: "connecting", message: null, frameError: null });
     let socket: ScpiSocket | null = null;
     try {
