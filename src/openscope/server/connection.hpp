@@ -1,12 +1,19 @@
 #pragma once
 
+#include <boost/asio/any_io_executor.hpp>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <nlohmann/json.hpp>  // IWYU pragma: keep (the definition of ordered_json)
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include "openscope/instrument.hpp"
+#include "openscope/server/idle_timer.hpp"
 #include "openscope/server/json_log.hpp"
+#include "openscope/server/session_link.hpp"
 
 namespace openscope {
 
@@ -26,11 +33,20 @@ inline constexpr std::size_t kReadAheadBytes = 4096;
 void log_refusal(JsonLog& log, std::string_view peer, std::string_view reason,
                  const nlohmann::ordered_json& fields = nlohmann::ordered_json::object());
 
-/// One client of a ScpiServer, whatever its transport: what the server needs to start it, count it
-/// toward the client limit and close it. Every member is called on the server's I/O thread.
-class Connection {
+/// One client of a ScpiServer and the Session it is served, whatever its transport: the lifecycle
+/// every transport shares, so the idle and close rules exist once (#13, #72, #90). A transport
+/// derives from it and does all the socket I/O itself; this class says when:
+///
+/// - The transport reads a line and hands it to `run_line`. The idle timer is off while the
+///   Instrument has the line (a Session waiting on `*OPC?` is never idle), and when the reply comes
+///   back on the I/O thread the timer restarts and the transport's `handle_reply` writes it.
+/// - `close` ends the Session, has the transport close its socket (`close_socket`), and only then
+///   logs, so a client that acts on the event finds the connection closed (#72).
+///
+/// Every member is called on the I/O thread, the socket's executor.
+class Connection : public std::enable_shared_from_this<Connection> {
  public:
-  Connection() = default;
+  // Pending I/O and timers refer to it.
   Connection(const Connection&) = delete;
   Connection& operator=(const Connection&) = delete;
   Connection(Connection&&) = delete;
@@ -40,13 +56,71 @@ class Connection {
   /// Starts serving the client. Call once.
   virtual void start() = 0;
 
-  /// Ends the client's Session, if it has one (dropping a line it has held), and closes the socket
-  /// at once, then logs why; does nothing once closed. The event is logged after the socket closes
-  /// (#72): a client or a tool that acts on the event must find the connection already closed.
-  virtual void close(std::string_view reason) = 0;
+  /// Ends the client's Session, if it has one (dropping a line it has held), closes the socket at
+  /// once, then logs `disconnect` with `reason` (`refuse`, before a Session was opened); does
+  /// nothing once closed.
+  void close(std::string_view reason) { close_and_log(reason, nlohmann::ordered_json::object()); }
 
   /// Whether the socket is closed, so the connection no longer counts toward the client limit.
-  [[nodiscard]] virtual bool closed() const = 0;
+  [[nodiscard]] bool closed() const { return state_ == State::kClosed; }
+
+ protected:
+  /// A connection to the client at `peer`, served on `io`, the socket's executor.
+  Connection(const ConnectionContext& context, boost::asio::any_io_executor io, std::string peer);
+
+  /// Opens the client's Session and logs `connect`: at once over TCP, once the upgrade is accepted
+  /// over WebSocket. Call once.
+  void open_session();
+
+  /// Whether no more lines run: the Session has ended (the socket stays open while a WebSocket
+  /// closing handshake runs) or the connection has closed.
+  [[nodiscard]] bool ending() const { return state_ != State::kOpen; }
+
+  /// Closes the connection with `reason` once the idle timeout passes, unless a line or another
+  /// restart comes first.
+  void arm_idle_timer(std::string reason = "idle timeout");
+
+  /// Runs `line`, without its terminator, in the Session; `handle_reply` gets its reply later.
+  void run_line(std::string line);
+
+  /// Ends the Session now and leaves the socket open, for a WebSocket's closing handshake.
+  void end_session();
+
+  /// `close`, with `fields` added to the log event after the reason.
+  void close_and_log(std::string_view reason, const nlohmann::ordered_json& fields);
+
+  /// The transport's part of a reply: writes `text`, the reply to the line that ran, if it has one,
+  /// then goes on with the next line. Called on the I/O thread with the idle timer running again;
+  /// never once the Session has ended.
+  virtual void handle_reply(std::optional<std::string> text) = 0;
+
+  /// The transport's part of closing: closes the socket at once.
+  virtual void close_socket() = 0;
+
+  /// This connection as its transport's type, for the transport's own handlers.
+  template <typename Transport>
+  std::shared_ptr<Transport> shared_as() {
+    return std::static_pointer_cast<Transport>(shared_from_this());
+  }
+
+ private:
+  /// How far the connection is from closed.
+  enum class State : std::uint8_t {
+    /// Serving lines, or not yet upgraded.
+    kOpen,
+    /// The Session has ended; the socket is still open.
+    kEnding,
+    /// The socket is closed.
+    kClosed,
+  };
+
+  ConnectionContext context_;
+  boost::asio::any_io_executor io_;
+  std::string peer_;
+  IdleTimer idle_timer_;
+  /// The client's Session, once opened.
+  std::unique_ptr<SessionLink> link_;
+  State state_ = State::kOpen;
 };
 
 }  // namespace openscope
