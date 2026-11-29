@@ -254,6 +254,9 @@ describe("LiveDisplay frames", () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(engine.lines.length).toBeGreaterThan(lines);
     expect(live.state.connection).toBe("connected");
+    // The next frame read whole clears the error, though nothing else changed.
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    expect(live.state.frameError).toBeNull();
   });
 
   it("keeps the channel states when a frame line with errors replied nothing", async () => {
