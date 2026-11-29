@@ -245,7 +245,7 @@ class Instrument {
 
   // The SCPI command catalogue (instrument_commands.cpp).
 
-  /// `*IDN?`, `*RST`, `*CLS` and `SYSTem:ERRor?`.
+  /// `*IDN?`, `*RST`, `*CLS`, `SYSTem:ERRor?` and `SYSTem:CLOCk?`.
   void add_system_commands();
   /// `RUN`, `STOP`, `SINGle`, and the `*OPC?` and `*WAI` that wait on a Single.
   void add_run_control_commands();
