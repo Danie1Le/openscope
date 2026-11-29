@@ -1,4 +1,180 @@
-/** The live display. */
+import { useEffect, useRef, useState } from "react";
+import {
+  DEFAULT_ENGINE_URL,
+  type DisplayMetrics,
+  type DisplayState,
+  LiveDisplay,
+  NOT_CONNECTED,
+} from "./display/liveDisplay";
+import { CHANNEL_COLORS, drawScreen } from "./scope/draw";
+import { CHANNELS, type Trace } from "./scope/frame";
+
+declare global {
+  interface Window {
+    /** The display's metrics, read by the end-to-end test (#91). */
+    readonly __openscopeMetrics?: DisplayMetrics;
+  }
+}
+
+/** How often the overlay refreshes; drawing itself runs on every animation frame. */
+const OVERLAY_INTERVAL_MS = 250;
+
+/** The engine URL: `?engine=ws://...` in the page's address, or the default. */
+function initialEngineUrl(): string {
+  return new URLSearchParams(window.location.search).get("engine") ?? DEFAULT_ENGINE_URL;
+}
+
+/** The live display: a scope screen, its controls and the metrics overlay. */
 export function App() {
-  return <h1>OpenScope</h1>;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const live = useRef<LiveDisplay | null>(null);
+  const [state, setState] = useState<DisplayState>(NOT_CONNECTED);
+  const [metrics, setMetrics] = useState<DisplayMetrics | null>(null);
+  const [url, setUrl] = useState(initialEngineUrl);
+
+  useEffect(() => {
+    const display = new LiveDisplay({
+      draw: (traces: readonly Trace[]) => {
+        const element = canvas.current;
+        const context = element?.getContext("2d");
+        if (element && context) drawScreen(context, element.width, element.height, traces);
+      },
+    });
+    live.current = display;
+    display.onChange = setState;
+    Object.defineProperty(window, "__openscopeMetrics", {
+      configurable: true,
+      get: () => display.metrics(),
+    });
+    void display.connect(initialEngineUrl());
+    const overlay = setInterval(() => {
+      setMetrics(display.metrics());
+    }, OVERLAY_INTERVAL_MS);
+    return () => {
+      clearInterval(overlay);
+      display.onChange = null;
+      display.disconnect();
+      live.current = null;
+    };
+  }, []);
+
+  // Keep the canvas at the pixel size it is shown at, so one column is one device pixel.
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const resize = () => {
+      element.width = Math.round(element.clientWidth * window.devicePixelRatio);
+      element.height = Math.round(element.clientHeight * window.devicePixelRatio);
+      const context = element.getContext("2d");
+      if (context) drawScreen(context, element.width, element.height, []);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  const connected = state.connection === "connected";
+  return (
+    <main className="scope">
+      <header className="bar">
+        <h1>OpenScope</h1>
+        <form
+          className="engine"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void live.current?.connect(url);
+          }}
+        >
+          <label htmlFor="engine-url">Engine</label>
+          <input
+            id="engine-url"
+            value={url}
+            spellCheck={false}
+            onChange={(event) => {
+              setUrl(event.target.value);
+            }}
+          />
+          <button type="submit">{connected ? "Reconnect" : "Connect"}</button>
+          <button
+            type="button"
+            disabled={state.connection === "disconnected"}
+            onClick={() => {
+              live.current?.disconnect();
+            }}
+          >
+            Disconnect
+          </button>
+        </form>
+        <p className={`status ${state.connection}`} role="status" data-testid="connection">
+          {state.connection}
+          {state.message === null ? "" : `: ${state.message}`}
+        </p>
+      </header>
+
+      <div className="screen">
+        <canvas ref={canvas} aria-label="Oscilloscope screen" data-testid="screen" />
+        {metrics === null ? null : <MetricsOverlay metrics={metrics} />}
+        {state.frameError === null ? null : <p className="frame-error">{state.frameError}</p>}
+      </div>
+
+      <footer className="controls">
+        <div className="run" role="group" aria-label="Run control">
+          <button type="button" disabled={!connected} onClick={() => void live.current?.run()}>
+            Run
+          </button>
+          <button type="button" disabled={!connected} onClick={() => void live.current?.stop()}>
+            Stop
+          </button>
+          <button type="button" disabled={!connected} onClick={() => void live.current?.single()}>
+            Single
+          </button>
+        </div>
+        <div className="channels" role="group" aria-label="Channels">
+          {CHANNELS.map((channel) => (
+            <label key={channel} style={{ color: CHANNEL_COLORS[channel] }}>
+              <input
+                type="checkbox"
+                disabled={!connected}
+                checked={state.enabled[channel - 1] ?? false}
+                onChange={(event) => void live.current?.setChannel(channel, event.target.checked)}
+              />
+              CH{channel}
+            </label>
+          ))}
+        </div>
+      </footer>
+    </main>
+  );
+}
+
+/** Frame rate, end-to-end delay and the clock handshake, over the screen's corner. */
+function MetricsOverlay({ metrics }: { metrics: DisplayMetrics }) {
+  const { delayMs, clockOffsetMs, roundTripMs } = metrics;
+  return (
+    <dl className="overlay" data-testid="metrics">
+      <dt>fps</dt>
+      <dd>{metrics.framesPerSecond.toFixed(1)}</dd>
+      <dt>delay p50 / p95 / max</dt>
+      <dd>
+        {delayMs === null ? "-" : `${ms(delayMs.p50)} / ${ms(delayMs.p95)} / ${ms(delayMs.max)}`}
+      </dd>
+      <dt>frames</dt>
+      <dd>
+        {metrics.frames}
+        {metrics.errorFrames > 0 ? ` (${String(metrics.errorFrames)} with errors)` : ""}
+      </dd>
+      <dt>clock offset</dt>
+      <dd>
+        {clockOffsetMs === null || roundTripMs === null
+          ? "-"
+          : `${ms(clockOffsetMs)} ± ${ms(roundTripMs / 2)}`}
+      </dd>
+    </dl>
+  );
+}
+
+function ms(value: number): string {
+  return `${value.toFixed(1)} ms`;
 }
