@@ -3,6 +3,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,41 @@ using InstrumentTest = test::InstrumentFixture;
 TEST_F(InstrumentTest, IdnReportsManufacturerModelSerialAndVersion) {
   EXPECT_THAT(session.send("*IDN?"),
               Optional(MatchesRegex(R"(OpenScope,OS-4,[^,]+,[0-9]+\.[0-9]+\.[0-9]+)")));
+}
+
+/// Whole microseconds since the Unix epoch on the system clock now.
+std::int64_t microseconds_since_epoch() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+// The wall-clock time, not the sample clock: the display compares it with its own clock (#90).
+TEST_F(InstrumentTest, SystClockRepliesWholeMicrosecondsSinceTheUnixEpoch) {
+  const std::int64_t before = microseconds_since_epoch();
+  const std::string reply = session.send("SYST:CLOC?").value_or("");
+  const std::int64_t after = microseconds_since_epoch();
+
+  ASSERT_THAT(reply, MatchesRegex("[1-9][0-9]*"));
+  const std::int64_t time = std::stoll(reply);
+  EXPECT_GE(time, before);
+  EXPECT_LE(time, after);
+  EXPECT_EQ(session.next_error(), kNoErrorReply);
+}
+
+TEST_F(InstrumentTest, SystClockAcceptsItsLongFormInAnyCase) {
+  for (const char* query : {"SYSTem:CLOCk?", "system:clock?", ":SYST:CLOC?"}) {
+    EXPECT_THAT(session.send(query), Optional(MatchesRegex("[1-9][0-9]*"))) << query;
+  }
+}
+
+TEST_F(InstrumentTest, SystClockIsOnlyAQueryAndTakesNoParameter) {
+  EXPECT_EQ(session.send("SYST:CLOC"), std::nullopt);
+  EXPECT_EQ(session.send("SYST:CLOC? 1"), std::nullopt);
+
+  EXPECT_EQ(session.next_error(), kUndefinedHeaderReply);
+  EXPECT_EQ(session.next_error(), kParameterNotAllowedReply);
+  EXPECT_EQ(session.next_error(), kNoErrorReply);
 }
 
 TEST_F(InstrumentTest, SystErrReportsNoErrorWhenQueueIsEmpty) {

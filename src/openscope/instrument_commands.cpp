@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <format>
@@ -156,6 +157,16 @@ void Instrument::add_system_commands() {
        .parameters = {},
        .handler = [](Session& caller, const Arguments&) -> std::optional<std::string> {
          return error_reply(caller.pop_error());
+       }});
+  // The engine's wall clock, not the sample clock: the display compares it with its own to measure
+  // end-to-end delay (#90). Lock-free, so a busy instrument does not delay the time it reads.
+  add_lock_free_command(
+      {.header = "SYSTem:CLOCk?",
+       .parameters = {},
+       .handler = [](Session&, const Arguments&) -> std::optional<std::string> {
+         const auto since_epoch = std::chrono::system_clock::now().time_since_epoch();
+         return std::to_string(
+             std::chrono::duration_cast<std::chrono::microseconds>(since_epoch).count());
        }});
 }
 
