@@ -384,14 +384,25 @@ TEST_F(ScpiServerTest, LineOfTheMaximumLengthRuns) {
   EXPECT_EQ(client.query("SYST:ERR?"), kNoErrorReply);
 }
 
-class OversizedLineTest : public ScpiServerTest, public testing::WithParamInterface<std::string> {};
+// An oversized line: `command` padded to `length` bytes, then `end`. Kept as views rather than the
+// built std::string: g++-14 on aarch64 crashes (internal compiler error) instantiating gtest's
+// parameter iterator for a std::string parameter.
+struct OversizedLine {
+  std::string_view command;
+  std::size_t length;
+  std::string_view end;
+};
+
+class OversizedLineTest : public ScpiServerTest,
+                          public testing::WithParamInterface<OversizedLine> {};
 
 // The line is rejected with -363 and runs nothing (its `*IDN?` does not reply); the connection
 // carries on with the next line.
 TEST_P(OversizedLineTest, IsRejectedWithInputBufferOverrunAndTheConnectionCarriesOn) {
   Client client(port());
 
-  client.send(GetParam() + "SYST:ERR?;ERR?\n");
+  const auto& [command, length, end] = GetParam();
+  client.send(padded(command, length) + std::string(end) + "SYST:ERR?;ERR?\n");
 
   EXPECT_EQ(client.read_line(), std::string(kInputBufferOverrunReply) + ";" + kNoErrorReply);
   EXPECT_EQ(client.query("CHAN1:OFFS 0.5;OFFS?"), "0.5");
@@ -401,12 +412,12 @@ INSTANTIATE_TEST_SUITE_P(
     Lines, OversizedLineTest,
     testing::Values(
         // One byte over.
-        padded("*IDN?", Instrument::kMaxLineLength + 1) + "\n",
-        padded("*IDN?", Instrument::kMaxLineLength + 1) + "\r\n",
+        OversizedLine{"*IDN?", Instrument::kMaxLineLength + 1, "\n"},
+        OversizedLine{"*IDN?", Instrument::kMaxLineLength + 1, "\r\n"},
         // A `\r` that is not just before the `\n` is part of the line.
-        padded("*IDN?", Instrument::kMaxLineLength) + "\rX\n",
+        OversizedLine{"*IDN?", Instrument::kMaxLineLength, "\rX\n"},
         // Far longer than any buffer the server keeps, with a NUL and bytes over 0x7F in it.
-        padded("*IDN?\0\xff\x80"sv, 1 << 20) + "\n"));
+        OversizedLine{"*IDN?\0\xff\x80"sv, std::size_t{1} << 20, "\n"}));
 
 TEST_F(ScpiServerTest, RefusesAConnectionBeyondTheClientLimit) {
   std::vector<std::unique_ptr<Client>> clients = all_clients(port());

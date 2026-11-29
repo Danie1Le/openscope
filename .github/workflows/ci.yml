@@ -34,7 +34,7 @@ jobs:
 
   build-test:
     name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     # 20 minutes unless the entry sets timeout. The tidy entry sets 40: its build alone took 11 to 18
     # minutes on runners of varying speed (Ninja already uses every core), so 20 left no headroom.
     timeout-minutes: ${{ matrix.timeout || 20 }}
@@ -55,6 +55,10 @@ jobs:
           - { name: ASan + UBSan, preset: asan, cxx: clang++-18, pytest: true }
           - { name: TSan, preset: tsan, cxx: clang++-18 }
           - { name: Coverage (gate), preset: coverage, cxx: clang++-18, coverage: true }
+          # Native arm64 (runner defaults to ubuntu-24.04). Not required checks: the main ruleset
+          # requires the entries above by name.
+          - { name: GCC release (arm64), preset: release, cxx: g++-14, pytest: true, runner: ubuntu-24.04-arm }
+          - { name: TSan (arm64), preset: tsan, cxx: clang++-18, runner: ubuntu-24.04-arm }
     env:
       CXX: ${{ matrix.cxx }}
     steps:
@@ -90,7 +94,7 @@ jobs:
         if: matrix.pytest && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: pytest-${{ matrix.preset }}
+          name: pytest-${{ matrix.preset }}-${{ runner.arch }}
           path: python/pytest-${{ matrix.preset }}.xml
       # Fails when any area is below the threshold in tools/coverage_gate.py, which also names the
       # areas and files. Explicit shell: bash adds -o pipefail, so the gate's exit status survives tee.

@@ -21,7 +21,7 @@ Further reading:
 
 Requirements:
 
-- Linux (developed on Ubuntu 24.04)
+- Linux on x86-64 or arm64 (developed on Ubuntu 24.04)
 - GCC 14 or Clang 18
 - CMake 3.25+ and Ninja
 - [vcpkg](https://github.com/microsoft/vcpkg), with `VCPKG_ROOT` pointing at it
@@ -114,7 +114,7 @@ with OpenScope.connect(port=5025) as scope:  # or OpenScope.open_visa("TCPIP0::l
 - `python/tests/unit` tests the client against a scripted stand-in.
 - `python/tests/integration` is the TCP suite. Each test starts the engine named by `OPENSCOPE_ENGINE_PATH` on a free port, drives it over both transports, and checks that it exits cleanly.
 
-CI runs both suites against the release and ASan + UBSan engines and publishes the results as JUnit XML.
+CI runs both suites against the release and ASan + UBSan engines, and against the release engine on arm64, and publishes the results as JUnit XML.
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r python/requirements-dev.txt -e python
@@ -172,7 +172,7 @@ build/benchmark/bench/live_run 60   # live mode at 4 channels x 1 MS/s for 60 s 
 
 ## CI
 
-Every pull request runs the format check (clang-format and ruff), GCC debug and release, Clang debug with clang-tidy, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge.
+Every pull request runs the format check (clang-format and ruff), GCC debug and release, Clang debug with clang-tidy, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks.
 
 ## License
 
