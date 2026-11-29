@@ -94,16 +94,20 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: web
         shell: bash
+        env:
+          # A pull request runs on a merge commit; name the branch's own commit as well.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        # Printed to the log too, where the API can read it, which it cannot do for the summary.
         run: |
           if [ ! -f e2e-results.json ]; then echo "No results: the test did not reach its measurement."; exit 0; fi
           {
             echo "### Web display e2e"
             echo "Runner: $ImageOS $ImageVersion, $RUNNER_OS $RUNNER_ARCH, $(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p')"
-            echo "Commit: $GITHUB_SHA"
+            echo "Commit: $HEAD_SHA (run on $GITHUB_SHA)"
             echo '```json'
             cat e2e-results.json
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish the results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
