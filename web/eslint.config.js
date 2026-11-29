@@ -13,6 +13,12 @@ export default defineConfig(
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
   },
-  // This file is plain JavaScript, outside the TypeScript project.
-  { files: ["eslint.config.js"], extends: [tseslint.configs.disableTypeChecked] },
+  // Plain JavaScript, outside the TypeScript projects: this file and the e2e stand-in engine.
+  {
+    files: ["eslint.config.js", "e2e/testdata/*.mjs"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      globals: { process: "readonly", setTimeout: "readonly", setInterval: "readonly" },
+    },
+  },
 );

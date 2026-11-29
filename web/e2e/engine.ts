@@ -6,17 +6,28 @@ import { createInterface } from "node:readline";
 /** One JSON log event the engine wrote to standard error. */
 type LogEvent = Record<string, unknown> & { event: string };
 
+/** How a process ended: its exit code, or the signal that killed it (the other is null). */
+export interface Exit {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+}
+
 /** A running engine: its ports, the events it has logged, and how to stop it. */
 export interface Engine {
   readonly tcpPort: number;
   readonly wsPort: number;
   readonly events: readonly LogEvent[];
-  /** Stops it with SIGTERM and resolves with its exit code. */
-  stop(): Promise<number | null>;
+  /**
+   * Stops it with SIGTERM, and with SIGKILL if it has not exited after `patienceMs`, and resolves
+   * with how it ended. An engine that already died, of a crash say, resolves at once with that.
+   */
+  stop(patienceMs?: number): Promise<Exit>;
 }
 
 /** How long the engine may take to log both `listening` events. */
 const START_TIMEOUT_MS = 30_000;
+/** How long the engine may take to exit after SIGTERM before it is killed, as the Python fixture. */
+export const STOP_PATIENCE_MS = 10_000;
 
 /**
  * Starts the engine at `path` with `args`, and resolves once it has logged a `listening` event
@@ -49,7 +60,12 @@ export function startEngine(path: string, args: readonly string[]): Promise<Engi
       const wsPort = ports.get("websocket");
       if (tcpPort === undefined || wsPort === undefined) return;
       clearTimeout(timer);
-      resolve({ tcpPort, wsPort, events, stop: () => stop(child) });
+      resolve({
+        tcpPort,
+        wsPort,
+        events,
+        stop: (patienceMs = STOP_PATIENCE_MS) => stop(child, patienceMs),
+      });
     });
   });
 }
@@ -65,13 +81,18 @@ function parseEvent(line: string): LogEvent | null {
   }
 }
 
-function stop(child: ChildProcess): Promise<number | null> {
+function stop(child: ChildProcess, patienceMs: number): Promise<Exit> {
   return new Promise((resolve) => {
-    if (child.exitCode !== null) {
-      resolve(child.exitCode);
+    // Once it has exited, `exit` has fired; a killed process has a signal and no exit code.
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve({ code: child.exitCode, signal: child.signalCode });
       return;
     }
-    child.once("exit", resolve);
+    const kill = setTimeout(() => child.kill("SIGKILL"), patienceMs);
+    child.once("exit", (code, signal) => {
+      clearTimeout(kill);
+      resolve({ code, signal });
+    });
     child.kill("SIGTERM");
   });
 }
