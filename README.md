@@ -9,7 +9,7 @@ OpenScope is a software oscilloscope engine in C++20. It samples simulated signa
 </p>
 <p align="center"><sub>21 seconds. Every command, reply, waveform and spectrum in it came from the real engine. Select it for the <a href="docs/media/openscope.mp4">MP4 with sound</a>.</sub></p>
 
-A live [web display](#web-display) draws the channels in a browser. Observability is a planned follow-up and not part of v1.
+A live [web display](#web-display) draws the channels in a browser, driving the engine with SCPI over WebSocket as [ADR 0001](docs/adr/0001-ui-speaks-scpi-over-websocket.md) describes. Observability is a planned follow-up and not part of v1.
 
 Further reading:
 
@@ -59,22 +59,25 @@ CXX=clang++-18 cmake --fresh --preset debug -DCMAKE_CXX_CLANG_TIDY=clang-tidy-18
 
 ## Running the engine
 
-`openscope-engine` runs the instrument live and serves SCPI over TCP until Ctrl+C or SIGTERM. At `*RST` the instrument has 4 channels on a 1 MS/s sample clock. The debug, release, asan, tsan and coverage presets build the engine into `build/<preset>/src/`.
+`openscope-engine` runs the instrument live and serves SCPI over TCP, and over WebSocket when given `--ws-port`, until Ctrl+C or SIGTERM. At `*RST` the instrument has 4 channels on a 1 MS/s sample clock. The debug, release, asan, tsan and coverage presets build the engine into `build/<preset>/src/`.
 
 ```sh
-build/release/src/openscope-engine            # 127.0.0.1:5025
-build/release/src/openscope-engine --port 0   # a free port, named in the "listening" log line
+build/release/src/openscope-engine                  # 127.0.0.1:5025
+build/release/src/openscope-engine --port 0         # a free port, named in the "listening" log line
+build/release/src/openscope-engine --ws-port 8765   # also WebSocket on 127.0.0.1:8765, for the web display
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--address <ip>` | `127.0.0.1` | Local IP address to listen on. The instrument has no authentication, and any other address exposes it to the network. Host names are not resolved. |
 | `--port <0-65535>` | `5025` | TCP port; `0` picks a free one. |
+| `--ws-port <0-65535>` | off | Also serve SCPI over WebSocket on this port, at the same address and with the same idle timeout; `0` picks a free one. |
+| `--ws-origin <origin>` | `http://localhost:5173` and `http://127.0.0.1:5173` | An `Origin` the WebSocket server accepts, written as a browser sends it (`http://host:port`, lower case, no path). Repeat it to allow several; the first replaces the default. An upgrade request with any other `Origin`, or none, is refused with 403. Needs `--ws-port`. |
 | `--idle-timeout <1-86400>` | `300` | Seconds a client may go without sending a command or getting a reply before it is disconnected. A client waiting on `*OPC?` or `*WAI` is never idle. |
 | `--seed <n>` | `0` | Seed of the generators' noise. The same seed and the same commands give the same signals. |
 | `-h`, `--help` | | Print the options and exit. |
 
-Logs go to standard error, one JSON object per line. Each line has `time` and `event`, and the events are `listening`, `connect`, `refuse`, `disconnect`, `live`, `error` and `stopping`.
+Logs go to standard error, one JSON object per line. Each line has `time` and `event`, and the events are `listening`, `connect`, `refuse`, `disconnect`, `live`, `error` and `stopping`. There is one `listening` event per server, and its `transport` field says which: `tcp` or `websocket`.
 
 `live` reports what live mode has lost so far. The engine logs it once after each second in which any of these counts changed:
 
@@ -91,7 +94,7 @@ $ printf '*IDN?\n' | nc -q 1 127.0.0.1 5025
 OpenScope,OS-4,000001,0.1.0
 ```
 
-[`docs/scpi-reference.md`](docs/scpi-reference.md) lists the commands and the connection rules: one Session per connection, 4 KB lines, 64 MiB replies and 8 clients.
+[`docs/scpi-reference.md`](docs/scpi-reference.md) lists the commands and the connection rules: one Session per connection, 4 KB lines, 64 MiB replies and 8 clients per transport, and how the WebSocket server frames lines and replies and checks the `Origin`.
 
 ## Python client
 

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "openscope/instrument.hpp"
@@ -18,19 +19,20 @@
 
 namespace openscope {
 
-/// Serves SCPI over TCP, the way scripts (a raw socket, PyVISA) drive a bench instrument (#13).
-/// Each connection is one Session (ADR 0002). A line ends at `\n`, and an optional `\r` before it
-/// is dropped; lines run in the order they arrive, each only once the one before has replied, and
-/// a reply goes back as one line ending in `\n`. A line longer than Instrument::kMaxLineLength is
-/// passed on cut short, so the Instrument rejects it with -363, and the connection carries on.
+/// Serves SCPI on one listening socket, over the transport ServerOptions::transport names: raw TCP,
+/// the way scripts (a raw socket, PyVISA) drive a bench instrument (#13, TcpConnection), or
+/// WebSocket, the way the web display does (ADR 0001, #90, WebSocketConnection). The engine runs
+/// one server per transport on the same Instrument. Each connection is one Session (ADR 0002); its
+/// lines run in the order they arrive, each only once the one before has replied.
 ///
-/// Limits keep one client from starving the rest: at most kMaxClients connections, a further
-/// one is closed as soon as it is accepted; a connection that goes ServerOptions::idle_timeout
-/// without a command or a reply is closed, also when it never reads the reply being written, but
-/// not while the Instrument has not replied yet (a line held by `*OPC?` waits for as long as the
-/// Single takes). A client that disconnects ends its Session at once, dropping any line it has
-/// waiting; so does one whose host vanishes (loses power or network, sending no FIN or RST), once
-/// TCP keepalive gives up on it. Connects, refusals, disconnects and errors go to the JsonLog.
+/// Limits keep one client from starving the rest: at most kMaxClients connections per server (so
+/// per transport), a further one closed as soon as it is accepted; a connection that goes
+/// ServerOptions::idle_timeout without a command or a reply is closed, also when it never reads the
+/// reply being written, but not while the Instrument has not replied yet (a line held by `*OPC?`
+/// waits for as long as the Single takes). A client that disconnects ends its Session at once,
+/// dropping any line it has waiting; so does one whose host vanishes (loses power or network,
+/// sending no FIN or RST), once TCP keepalive gives up on it. Connects, refusals, disconnects and
+/// errors go to the JsonLog.
 ///
 /// shortcut: clients can hold all kMaxClients slots on purpose (connections that keep sending
 /// commands, or that wait on a Single that never ends: Normal mode, no trigger); new connections,
@@ -93,7 +95,8 @@ class ScpiServer {
 
   /// Accepts the next connection; after a failure, tries again after kAcceptRetryDelay.
   void accept();
-  /// Serves `socket`, or closes it when kMaxClients connections are open already.
+  /// Serves `socket` over the server's transport, or closes it when kMaxClients connections are
+  /// open already.
   void admit(boost::asio::ip::tcp::socket socket);
 
   boost::asio::ip::tcp::acceptor acceptor_;
@@ -103,6 +106,9 @@ class ScpiServer {
   boost::asio::thread_pool execution_;
   /// What every connection is given: the Instrument, execution_, the log, the idle timeout.
   ConnectionContext context_;
+  Transport transport_;
+  /// The origins a WebSocket upgrade may come from (ServerOptions::allowed_origins).
+  std::vector<std::string> allowed_origins_;
   /// The connections accepted; closed ones are pruned when the next one arrives.
   std::vector<std::weak_ptr<Connection>> connections_;
 };

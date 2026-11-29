@@ -7,6 +7,10 @@
       "name": "boost-asio",
       "default-features": false
     },
+    {
+      "name": "boost-beast",
+      "default-features": false
+    },
     "gtest",
     "nlohmann-json"
   ],
