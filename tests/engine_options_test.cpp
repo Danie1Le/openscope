@@ -210,7 +210,8 @@ INSTANTIATE_TEST_SUITE_P(
         BadOrigin{"http://LOCALHOST:5173", kNotAHost},
         BadOrigin{"http://localHost:5173", kNotAHost}, BadOrigin{"http://local host", kNotAHost},
         BadOrigin{"http://localhost/", kNotAHost}, BadOrigin{"http://.localhost", kNotAHost},
-        BadOrigin{"http://localhost.", kNotAHost}, BadOrigin{"http://scope..example", kNotAHost},
+        BadOrigin{"http://scope..example", kNotAHost}, BadOrigin{"http://localhost..", kNotAHost},
+        BadOrigin{"http://a.b..", kNotAHost}, BadOrigin{"http://my%20host", kNotAHost},
         BadOrigin{"http://localhost:5173/", kAfterTheHost},
         BadOrigin{"http://localhost:5173/app", kAfterTheHost},
         BadOrigin{"http://a:b:c", kAfterTheHost}, BadOrigin{"http://[::1]x", kAfterTheHost},
@@ -226,7 +227,19 @@ INSTANTIATE_TEST_SUITE_P(
         BadOrigin{"http://example.123", kNotAnIpv4Host}, BadOrigin{"http://[::1", kNotAnIpv6Host},
         BadOrigin{"http://[]", kNotAnIpv6Host}, BadOrigin{"http://[::g]", kNotAnIpv6Host},
         BadOrigin{"http://[::1.2.3]", kNotAnIpv6Host},
-        BadOrigin{"http://[FE80::1]", kNotAnIpv6Host}));
+        BadOrigin{"http://[FE80::1]", kNotAnIpv6Host},
+        // What a browser writes as 1.2.3.4, 0.0.0.123 and 127.0.0.1, or refuses.
+        BadOrigin{"http://1.2.3.4.", kNotAnIpv4Host}, BadOrigin{"http://123", kNotAnIpv4Host},
+        BadOrigin{"http://0x7f.0.0.1", kNotAnIpv4Host}, BadOrigin{"http://x.0x1", kNotAnIpv4Host},
+        BadOrigin{"http://x.09", kNotAnIpv4Host},
+        // A browser writes an IPv6 address in its shortest form (::1, ::ffff:7f00:1, 1::3,
+        // 1:0:0:2::3) and refuses a zone.
+        BadOrigin{"http://[0:0:0:0:0:0:0:1]:8080", kNotAnIpv6Host},
+        BadOrigin{"http://[::ffff:127.0.0.1]:8080", kNotAnIpv6Host},
+        BadOrigin{"http://[::0001]", kNotAnIpv6Host},
+        BadOrigin{"http://[1:0::0:3]", kNotAnIpv6Host},
+        BadOrigin{"http://[1:0:0:2:0:0:0:3]", kNotAnIpv6Host},
+        BadOrigin{"http://[fe80::1%eth0]", kNotAnIpv6Host}));
 
 // Origins a browser does send are taken as they are.
 class GoodOriginTest : public testing::TestWithParam<std::string_view> {};
@@ -240,12 +253,15 @@ TEST_P(GoodOriginTest, IsAllowed) {
             std::vector<std::string>{std::string(origin)});
 }
 
-INSTANTIATE_TEST_SUITE_P(Origins, GoodOriginTest,
-                         testing::Values("http://localhost:5173", "https://scope.example",
-                                         "http://127.0.0.1:8080", "http://[::1]:5173",
-                                         "https://[fe80::1]", "http://scope-1.example.org",
-                                         "http://localhost:443", "https://localhost:80",
-                                         "http://localhost:65535", "http://-x"));
+INSTANTIATE_TEST_SUITE_P(
+    Origins, GoodOriginTest,
+    testing::Values("http://localhost:5173", "https://scope.example", "http://127.0.0.1:8080",
+                    "http://[::1]:5173", "https://[fe80::1]", "http://scope-1.example.org",
+                    "http://localhost:443", "https://localhost:80", "http://localhost:65535",
+                    "http://-x", "http://x-", "http://localhost.:5173", "http://a.b.",
+                    "http://my_host:5173", "http://a_b.c_d", "http://[::ffff:7f00:1]:8080",
+                    "http://[1::]", "http://[0:1::]", "http://[1:0:0:1::]",
+                    "http://[2001:db8::1:0:0:1]"));
 
 }  // namespace
 }  // namespace openscope

@@ -1,6 +1,7 @@
 #include "engine/engine_options.hpp"
 
 #include <algorithm>
+#include <array>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/asio/ip/address_v6.hpp>
@@ -33,6 +34,8 @@ constexpr std::uint16_t kMaxPort = std::numeric_limits<std::uint16_t>::max();
 constexpr std::chrono::seconds::rep kMinIdleTimeout = 1;
 /// See kMinIdleTimeout: one day.
 constexpr std::chrono::seconds::rep kMaxIdleTimeout = 86400;
+/// The 16-bit pieces of an IPv6 address.
+constexpr std::size_t kIpv6Pieces = 8;
 
 /// `text` as a whole number from `min` to `max`. Throws std::invalid_argument naming `option`.
 template <typename Number>
@@ -60,27 +63,79 @@ std::string parse_address(std::string_view option, std::string_view text) {
 /// Why `host` is not a host as a browser writes it in an origin, or empty if it is: a name of
 /// lower-case labels (letters, digits, `-`), an IPv4 address in dotted decimal, or an IPv6 address
 /// in brackets. A name whose last label is a number is read as an IPv4 address, as a browser does.
+/// `address` as the WHATWG URL Standard serializes an IPv6 address, which is how a browser writes
+/// it in an origin: eight lower-case hex pieces without leading zeros, the first longest run of
+/// two or more zero pieces written `::`, and never an embedded IPv4 address (`::ffff:7f00:1`).
+std::string url_ipv6(const boost::asio::ip::address_v6& address) {
+  const boost::asio::ip::address_v6::bytes_type bytes = address.to_bytes();
+  std::array<unsigned, kIpv6Pieces> pieces{};
+  for (std::size_t i = 0; i < pieces.size(); ++i) {
+    pieces.at(i) = (static_cast<unsigned>(bytes.at(2 * i)) << 8U) | bytes.at((2 * i) + 1);
+  }
+  // The first longest run of zero pieces, if it is two or more long.
+  std::size_t compress = pieces.size();
+  std::size_t longest = 1;
+  for (std::size_t start = 0; start < pieces.size();) {
+    std::size_t end = start;
+    while (end < pieces.size() && pieces.at(end) == 0) {
+      ++end;
+    }
+    if (end - start > longest) {
+      longest = end - start;
+      compress = start;
+    }
+    start = end == start ? start + 1 : end;
+  }
+  std::string text;
+  for (std::size_t i = 0; i < pieces.size(); ++i) {
+    if (i == compress) {
+      text += i == 0 ? "::" : ":";
+      i += longest - 1;
+      continue;
+    }
+    text += std::format("{:x}", pieces.at(i));
+    if (i + 1 < pieces.size()) {
+      text += ':';
+    }
+  }
+  return text;
+}
+
+/// Whether `label`, the last label of a host name, makes a browser read the host as an IPv4
+/// address (the URL Standard's "ends in a number"): all digits, or hex after `0x`.
+bool ends_in_a_number(std::string_view label) {
+  return (!label.empty() && std::ranges::all_of(label, scpi::ascii::is_digit)) ||
+         label.starts_with("0x") || label.starts_with("0X");
+}
+
+/// Why `host` is not a host as a browser writes it in an origin, or empty if it is: a name of
+/// lower-case labels (letters, digits, `-`, `_`), with at most a final `.`, an IPv4 address in
+/// dotted decimal, or an IPv6 address in brackets in the URL Standard's form (url_ipv6). A name
+/// whose last label is a number is read as an IPv4 address, as a browser does. Empty labels are
+/// refused: no page is served from such a host.
 std::string host_problem(std::string_view host) {
   using scpi::ascii::is_digit;
   using scpi::ascii::is_lower;
   boost::system::error_code error;
   if (host.starts_with('[')) {
     const std::string inside(host.substr(1, host.size() - 2));
-    std::ignore = boost::asio::ip::make_address_v6(inside, error);
-    const bool lower = std::ranges::none_of(inside, scpi::ascii::is_upper);
-    return error || !lower ? "an IPv6 host is an address in brackets, in lower case: [::1]" : "";
+    const boost::asio::ip::address_v6 address = boost::asio::ip::make_address_v6(inside, error);
+    // A zone (`%eth0`) parses here but not in a browser.
+    return error || inside.find('%') != std::string::npos || url_ipv6(address) != inside
+               ? "an IPv6 host is an address in brackets, in lower case and shortest form: [::1]"
+               : "";
   }
-  const bool name = !host.empty() && std::ranges::all_of(host, [](char c) {
-    return is_lower(c) || is_digit(c) || c == '.' || c == '-';
-  });
-  const std::size_t last = host.rfind('.') + 1;  // 0 without a dot.
-  if (!name || host.starts_with('.') || host.ends_with('.') ||
-      host.find("..") != std::string_view::npos) {
+  const bool characters = std::ranges::all_of(
+      host, [](char c) { return is_lower(c) || is_digit(c) || c == '.' || c == '-' || c == '_'; });
+  // A browser keeps one final `.` (`localhost.`); every other label must have something in it.
+  const std::string_view labels = host.ends_with('.') ? host.substr(0, host.size() - 1) : host;
+  if (!characters || labels.empty() || labels.starts_with('.') || labels.ends_with('.') ||
+      labels.find("..") != std::string_view::npos) {
     return "a host is a lower-case name, an IPv4 address or an IPv6 address in brackets";
   }
-  if (std::ranges::all_of(host.substr(last), is_digit)) {
+  if (ends_in_a_number(labels.substr(labels.rfind('.') + 1))) {  // rfind + 1: 0 without a dot.
     const boost::asio::ip::address_v4 address =
-        boost::asio::ip::make_address_v4(std::string(host), error);
+        boost::asio::ip::make_address_v4(std::string(labels), error);
     if (error || address.to_string() != host) {
       return "an IPv4 host is four numbers from 0 to 255: 127.0.0.1";
     }
@@ -107,7 +162,7 @@ std::string origin_problem(std::string_view text) {
       rest.starts_with('[') ? std::min(rest.find(']'), rest.size() - 1) + 1 : rest.find(':');
   const std::string_view host = rest.substr(0, host_end);
   if (host.starts_with('[') && !host.ends_with(']')) {
-    return "an IPv6 host is an address in brackets, in lower case: [::1]";
+    return "an IPv6 host is an address in brackets, in lower case and shortest form: [::1]";
   }
   rest.remove_prefix(host.size());
   if (!rest.empty()) {
