@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { bytes } from "../test/bytes";
-import { NO_ERROR, openFake } from "../test/fakeWebSocket";
+import { openFake } from "../test/fakeWebSocket";
 import { ProtocolError } from "../scpi/errors";
-import { clockOffset, endToEndDelay, measureClockOffset } from "./clock";
+import { clockOffset, endToEndDelay, measureClockOffset, parseClock } from "./clock";
 
 describe("clockOffset", () => {
   it("takes engine time minus the midpoint of the round trip", () => {
@@ -46,6 +45,19 @@ describe("endToEndDelay", () => {
   });
 });
 
+describe("parseClock", () => {
+  it("reads whole microseconds since the epoch as milliseconds", () => {
+    expect(parseClock("1764400000123456")).toBe(1764400000123.456);
+  });
+
+  it.each([["1.5"], ["-1"], [""], ["abc"], ["99999999999999999"], ["1E+15"]])(
+    "rejects %j",
+    (reply) => {
+      expect(() => parseClock(reply)).toThrow(ProtocolError);
+    },
+  );
+});
+
 describe("measureClockOffset", () => {
   it("sends SYST:CLOC? the given number of times and keeps the shortest round trip", async () => {
     let clock = 0;
@@ -53,34 +65,26 @@ describe("measureClockOffset", () => {
     // Each SYST:CLOC? takes the next round trip; the engine's clock runs 1 s ahead, its stamp
     // taken half-way through the trip, except on the 8 ms trip, whose reply waited 3 ms more.
     const trips = [8, 2, 6];
-    engine.respond = (line) => {
-      if (line !== "SYST:CLOC?") {
-        engine.receive(bytes(NO_ERROR));
-        return;
-      }
+    engine.answer(() => {
       const trip = trips.shift() ?? 0;
       const stamped = clock + 1000 + trip / 2 - (trip === 8 ? 3 : 0);
       clock += trip;
-      engine.receive(bytes(String(stamped * 1000)));
-    };
+      return String(stamped * 1000);
+    });
     const result = await measureClockOffset(socket, 3);
-    expect(engine.sent.filter((line) => line === "SYST:CLOC?")).toHaveLength(3);
+    expect(engine.sent).toEqual([1, 2, 3].flatMap(() => ["SYST:CLOC?", "SYST:ERR?"]));
     expect(result).toEqual({ offset: 1000, roundTrip: 2 });
   });
 
   it("rejects a reply that is not a clock reading", async () => {
     const { socket, engine } = await openFake();
-    engine.respond = (line) => {
-      engine.receive(bytes(line === "SYST:CLOC?" ? "soon" : NO_ERROR));
-    };
+    engine.answer(() => "soon");
     await expect(measureClockOffset(socket, 1)).rejects.toThrow(ProtocolError);
   });
 
   it("rejects a line that replies nothing", async () => {
     const { socket, engine } = await openFake();
-    engine.respond = (line) => {
-      if (line !== "SYST:CLOC?") engine.receive(bytes(NO_ERROR));
-    };
+    engine.answer(() => null);
     await expect(measureClockOffset(socket, 1)).rejects.toThrow(ProtocolError);
   });
 

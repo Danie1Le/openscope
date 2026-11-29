@@ -4,6 +4,7 @@ import {
   type ScpiSocketOptions,
   type WebSocketLike,
 } from "../scpi/socket";
+import { bytes } from "./bytes";
 
 type Listener = (event: never) => void;
 
@@ -37,6 +38,17 @@ export class FakeWebSocket implements WebSocketLike {
   }
 
   // The engine's side.
+
+  /**
+   * Answers each line with what `reply` returns for it (null: no reply), and the client's error
+   * check with an empty queue: an engine that queues no errors.
+   */
+  answer(reply: (line: string) => string | null): void {
+    this.respond = (line) => {
+      const answer = line === "SYST:ERR?" ? NO_ERROR : reply(line);
+      if (answer !== null) this.receive(bytes(answer));
+    };
+  }
 
   open(): void {
     this.#emit("open", {});

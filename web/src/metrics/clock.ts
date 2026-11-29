@@ -5,7 +5,18 @@
 import { ProtocolError } from "../scpi/errors";
 import { text } from "../scpi/reply";
 import type { ScpiSocket } from "../scpi/socket";
-import { parseClock, READ_CLOCK } from "../scope/frame";
+
+/** The query of the engine's wall clock: whole microseconds since the Unix epoch (#90). */
+export const READ_CLOCK = "SYST:CLOC?";
+
+/** `SYST:CLOC?`'s reply, whole microseconds since the Unix epoch, in milliseconds. */
+export function parseClock(reply: string): number {
+  const microseconds = /^\d+$/.test(reply) ? Number(reply) : NaN;
+  if (!Number.isSafeInteger(microseconds)) {
+    throw new ProtocolError(`not a clock reading: ${JSON.stringify(reply)}`);
+  }
+  return microseconds / 1000;
+}
 
 /** One `SYST:CLOC?` round trip. Times are milliseconds since the Unix epoch. */
 export interface ClockSample {
@@ -48,8 +59,7 @@ export function clockOffset(samples: readonly ClockSample[]): ClockOffset {
 export async function measureClockOffset(socket: ScpiSocket, count: number): Promise<ClockOffset> {
   const samples: ClockSample[] = [];
   for (let sample = 0; sample < count; sample += 1) {
-    const { reply, sentAt, receivedAt } = await socket.run(READ_CLOCK);
-    if (reply === null) throw new ProtocolError(`${READ_CLOCK} sent no reply`);
+    const { reply, sentAt, receivedAt } = await socket.query(READ_CLOCK);
     samples.push({ sentAt, receivedAt, engineTime: parseClock(text(reply)) });
   }
   return clockOffset(samples);

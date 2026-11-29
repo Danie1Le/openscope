@@ -2,6 +2,7 @@
  * One display frame (GLOSSARY.md): the SCPI line that reads it from the engine, and reading its
  * reply.
  */
+import { parseClock, READ_CLOCK } from "../metrics/clock";
 import { ProtocolError } from "../scpi/errors";
 import { blockPayload, float32Values, splitReply, text } from "../scpi/reply";
 
@@ -9,9 +10,6 @@ import { blockPayload, float32Values, splitReply, text } from "../scpi/reply";
 export type ChannelNumber = 1 | 2 | 3 | 4;
 /** Every channel, CH1 first: the order of channel states everywhere in the display. */
 export const CHANNELS: readonly ChannelNumber[] = [1, 2, 3, 4];
-
-/** The query of the engine's wall clock: whole microseconds since the Unix epoch (#90). */
-export const READ_CLOCK = "SYST:CLOC?";
 
 /** The `WAV:PRE?` reply: how the latest capture of a channel was taken. */
 export interface Preamble {
@@ -121,18 +119,10 @@ export function parsePreamble(reply: string): Preamble {
   return { sampleRate, recordLength, scale, offset, timeZero, untriggered: untriggered === 1 };
 }
 
-/** `SYST:CLOC?`'s reply, whole microseconds since the Unix epoch, in milliseconds. */
-export function parseClock(reply: string): number {
-  const microseconds = /^\d+$/.test(reply) ? Number(reply) : NaN;
-  if (!Number.isSafeInteger(microseconds)) {
-    throw new ProtocolError(`not a clock reading: ${JSON.stringify(reply)}`);
-  }
-  return microseconds / 1000;
-}
-
+/** The channel states, which follow the clock stamp in a frame's reply. */
 function channelStates(fields: readonly Uint8Array[]): boolean[] {
-  return CHANNELS.map((channel) => {
-    const state = text(field(fields, channel));
+  return CHANNELS.map((channel, index) => {
+    const state = text(field(fields, 1 + index));
     if (state !== "0" && state !== "1") {
       throw new ProtocolError(`CH${String(channel)} state ${JSON.stringify(state)}`);
     }

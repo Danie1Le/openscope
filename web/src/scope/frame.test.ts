@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { block, bytes, float32Bytes, PREAMBLE } from "../test/bytes";
 import { ProtocolError } from "../scpi/errors";
-import { frameLine, parseClock, parseFrame, parsePreamble, readChannelStates } from "./frame";
+import { frameLine, parseFrame, parsePreamble, readChannelStates } from "./frame";
 
 describe("parsePreamble", () => {
   it("reads the six fields of WAV:PRE?", () => {
@@ -42,19 +42,6 @@ describe("parsePreamble", () => {
   ])("rejects %s", (_, reply) => {
     expect(() => parsePreamble(reply)).toThrow(ProtocolError);
   });
-});
-
-describe("parseClock", () => {
-  it("reads whole microseconds since the epoch as milliseconds", () => {
-    expect(parseClock("1764400000123456")).toBe(1764400000123.456);
-  });
-
-  it.each([["1.5"], ["-1"], [""], ["abc"], ["99999999999999999"], ["1E+15"]])(
-    "rejects %j",
-    (reply) => {
-      expect(() => parseClock(reply)).toThrow(ProtocolError);
-    },
-  );
 });
 
 describe("frameLine", () => {
