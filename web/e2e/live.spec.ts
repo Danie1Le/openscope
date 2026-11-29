@@ -89,7 +89,7 @@ test("draws live frames of four channels and measures frame rate and delay", asy
   };
   writeFileSync(
     process.env.E2E_RESULTS_PATH ?? "e2e-results.json",
-    JSON.stringify(results, null, 2),
+    JSON.stringify(results, null, 2) + "\n",
   );
 
   // The engine stamps with the wall clock and the page counts on from it with its monotonic clock,
