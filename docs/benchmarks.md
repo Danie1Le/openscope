@@ -118,7 +118,7 @@ With the issue's reproducer (raw socket, median of 20): `*IDN?` then `SYST:ERR?`
 cd python && OPENSCOPE_ENGINE_PATH=../build/release/src/openscope-engine OPENSCOPE_SOAK_SECONDS=3600 pytest --soak -m soak -s
 ```
 
-or from the Actions tab with the **Soak** workflow (`workflow_dispatch`, length in whole seconds from 1 to 18000, 3600 by default; the run is stopped 600 s past that length and its JUnit report uploaded either way).
+or from the Actions tab with the **Soak** workflow (`workflow_dispatch`, length in whole seconds from 1 to 18000, 3600 by default; the run is stopped 600 s past that length and its JUnit report uploaded either way). Its `runner` input picks the hosted runner: `ubuntu-24.04` (x86-64, the default) or `ubuntu-24.04-arm` (arm64). From the command line: `gh workflow run soak.yml -f seconds=3600 -f runner=ubuntu-24.04-arm`. The run's summary page shows the architecture (`uname -m`), the compiler, the acquisition the engine ran at (read back from it: 4 channels, 10 000 points at 1 MS/s), the rounds and memory line, the `stopping` event's live counters (`dropped_blocks`, `skipped_samples`, `discarded_captures`) and pytest's result, so an x86-64 and an arm64 run of the same length compare side by side.
 
 One run of the default 600 s, on 2026-11-22 on the machine above (release engine), passed: 3 967 Singles, 4 471 reader rounds, 11 819 setting changes and 1 534 933 connections, with the engine's resident memory between 5.0 and 5.6 MiB throughout.
 
