@@ -104,15 +104,24 @@ class RawWebSocket {
     }
   }
 
-  /// Sends `payload`, under 126 bytes, as one frame with `opcode` (1 text, 2 binary), masked as a
-  /// client's must be, with a mask of zeros that leaves it as it is.
+  /// Sends `payload` as one frame with `opcode` (1 text, 2 binary, 8 close), masked as a client's
+  /// must be, with a mask of zeros that leaves it as it is.
   void send(std::uint8_t opcode, std::string_view payload) {
-    const std::string frame = {static_cast<char>(0x80U | opcode),
-                               static_cast<char>(0x80U | payload.size()),
-                               '\0',
-                               '\0',
-                               '\0',
-                               '\0'};
+    send_frame(opcode, payload, payload.size());
+  }
+
+  /// Sends a frame whose header claims `length` bytes of payload (under 64 KiB), followed by
+  /// `payload` only: a client may stop after the header.
+  void send_frame(std::uint8_t opcode, std::string_view payload, std::size_t length) {
+    std::string frame(1, static_cast<char>(0x80U | opcode));
+    if (length < kExtendedLength) {
+      frame += static_cast<char>(0x80U | length);
+    } else {
+      frame += static_cast<char>(0x80U | kExtendedLength);
+      frame += static_cast<char>((length >> 8U) & 0xFFU);
+      frame += static_cast<char>(length & 0xFFU);
+    }
+    frame.append(4, '\0');  // The mask.
     client_.send(frame + std::string(payload));
   }
 
@@ -120,12 +129,16 @@ class RawWebSocket {
   test::Client& socket() { return client_; }
 
  private:
+  /// The 7-bit length that says a 16-bit length follows (RFC 6455, 5.2).
+  static constexpr std::size_t kExtendedLength = 126;
+
   test::Client client_;
 };
 
 /// The frame opcodes RawWebSocket sends.
 constexpr std::uint8_t kTextFrame = 1;
 constexpr std::uint8_t kBinaryFrame = 2;
+constexpr std::uint8_t kCloseFrame = 8;
 
 class WebSocketServerTest : public testing::Test {
  protected:
@@ -288,6 +301,42 @@ TEST_F(WebSocketServerTest, ClientThatNeverAnswersTheCloseFrameIsClosedAfterTheI
   EXPECT_EQ(disconnect["reason"], "binary message");
   EXPECT_THAT(server->events_logged_while_socket_open(), testing::IsEmpty());
 }
+
+/// A frame Beast answers by closing the WebSocket itself: `payload` after a header that claims
+/// `length` bytes. Views, not std::string: see OversizedLine in scpi_server_test.cpp.
+struct ClosingFrame {
+  std::uint8_t opcode = kTextFrame;
+  std::string_view payload;
+  std::size_t length = 0;
+};
+
+class ClosingHandshakeTest : public WebSocketServerTest,
+                             public testing::WithParamInterface<ClosingFrame> {};
+
+// Beast answers these itself, with its close frame, and then waits for the client to close TCP. A
+// client that never does, while one of its lines waits on `*OPC?` (the idle timer off), still has
+// its Session ended and its connection closed, within WebSocketConnection::kClosingTimeout.
+TEST_P(ClosingHandshakeTest, EndsTheSessionOfAClientThatNeverClosesTcp) {
+  RawWebSocket client(port());
+  client.send(kTextFrame, "SING;*OPC?");
+  const auto& [opcode, payload, length] = GetParam();
+
+  client.send_frame(opcode, payload, length);
+
+  EXPECT_TRUE(session_closes(instrument, session_of(server->first_logged("connect")),
+                             std::chrono::seconds(5)));
+  EXPECT_TRUE(server->first_logged("disconnect").is_object());
+  EXPECT_THAT(server->events_logged_while_socket_open(), testing::IsEmpty());
+  EXPECT_TRUE(client.socket().closed_by_server());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Frames, ClosingHandshakeTest,
+    testing::Values(
+        ClosingFrame{.opcode = kTextFrame, .payload = "*IDN?\xff", .length = 6},  // 1007
+        ClosingFrame{.opcode = kCloseFrame, .payload = "\x03\xe8", .length = 2},  // 1000
+        // Only the header of a frame over the limit: 1009.
+        ClosingFrame{.opcode = kTextFrame, .payload = "", .length = kKeptLineLength + 1}));
 
 // The close frame waits behind a reply the client is not reading; the idle timeout still closes the
 // connection, and the Session has ended at once.

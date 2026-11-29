@@ -5,6 +5,7 @@
 #include <boost/asio/error.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/beast/core/buffers_to_string.hpp>
+#include <boost/beast/core/error.hpp>
 #include <boost/beast/http/error.hpp>
 #include <boost/beast/http/field.hpp>
 #include <boost/beast/http/read.hpp>
@@ -12,6 +13,7 @@
 #include <boost/beast/http/write.hpp>
 #include <boost/beast/websocket/error.hpp>
 #include <boost/beast/websocket/rfc6455.hpp>
+#include <boost/beast/websocket/stream_base.hpp>
 #include <boost/system/detail/error_code.hpp>
 #include <cstddef>
 #include <format>
@@ -44,11 +46,9 @@ WebSocketConnection::WebSocketConnection(const ConnectionContext& context,
 
 void WebSocketConnection::start() {
   arm_idle_timer();  // A client that never finishes its upgrade request is idle too.
-  http::async_read(
-      stream_.next_layer(), buffer_, request_,
-      [self = shared_as<WebSocketConnection>()](const error_code& error, std::size_t /*count*/) {
-        self->upgrade(error);
-      });
+  http::async_read(stream_.next_layer(), buffer_, request_,
+                   [self = shared_as<WebSocketConnection>()](
+                       const error_code& error, std::size_t /*count*/) { self->upgrade(error); });
 }
 
 void WebSocketConnection::upgrade(const error_code& error) {
@@ -67,17 +67,25 @@ void WebSocketConnection::upgrade(const error_code& error) {
     return;
   }
   stream_.read_message_max(kKeptLineLength);
+  // Beast closes a WebSocket itself on a protocol error (1007, 1009, ...) and answers a client's
+  // close frame, then waits for the client to close TCP before the read ends. Nothing else bounds
+  // that wait while a line is held (the idle timer is off), so a client that never closes TCP
+  // would keep its Session forever; Beast's own handshake timeout bounds it. It also bounds the
+  // opening handshake's answer, which a client that sent the upgrade takes at once.
+  stream_.set_option(websocket::stream_base::timeout{.handshake_timeout = kClosingTimeout,
+                                                     .idle_timeout = websocket::stream_base::none(),
+                                                     .keep_alive_pings = false});
   stream_.binary(true);
   stream_.auto_fragment(false);  // One frame per reply, not pieces the size of Beast's buffer.
   // Answers 400 itself to a request that is not a WebSocket upgrade, and then fails.
-  stream_.async_accept(
-      request, [self = shared_as<WebSocketConnection>()](const error_code& accept_error) {
-        if (accept_error) {
-          self->close(accept_error.message());
-          return;
-        }
-        self->serve();
-      });
+  stream_.async_accept(request,
+                       [self = shared_as<WebSocketConnection>()](const error_code& accept_error) {
+                         if (accept_error) {
+                           self->close(accept_error.message());
+                           return;
+                         }
+                         self->serve();
+                       });
 }
 
 void WebSocketConnection::refuse_origin() {
@@ -124,6 +132,8 @@ void WebSocketConnection::read() {
       self->close("closed by client");
     } else if (error == websocket::error::message_too_big) {  // Closed with 1009 already.
       self->close(std::format("message longer than {} bytes", kKeptLineLength));
+    } else if (error == boost::beast::error::timeout) {
+      self->close("closing handshake timed out");
     } else if (error) {
       self->close(error.message());
     } else if (!self->stream_.got_text()) {
@@ -195,7 +205,8 @@ void WebSocketConnection::close_with_code(websocket::close_code code, std::strin
     return;
   }
   end_session();
-  // A client that never answers the close frame is closed after the idle timeout, for `reason`.
+  // Beast bounds the closing handshake by kClosingTimeout once it starts; this also bounds a close
+  // frame that waits behind a write the client is not reading.
   arm_idle_timer(std::string(reason));
   stream_.async_close(code, [self = shared_as<WebSocketConnection>(), reason = std::string(reason)](
                                 const error_code& /*error*/) { self->close(reason); });

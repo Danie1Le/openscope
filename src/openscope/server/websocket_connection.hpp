@@ -8,6 +8,7 @@
 #include <boost/beast/http/string_body.hpp>
 #include <boost/beast/websocket/rfc6455.hpp>
 #include <boost/beast/websocket/stream.hpp>
+#include <chrono>
 #include <cstddef>
 #include <deque>
 #include <optional>
@@ -35,11 +36,17 @@ namespace openscope {
 ///   in order: messages that arrive while a line runs wait, and once kReadAheadBytes of them wait
 ///   reading stops until they run, so a client that sends faster than it reads is slowed by TCP.
 /// - The idle timeout is the TCP connection's, and it also bounds the upgrade. A disconnect ends
-///   the Session at once, dropping a line it has held.
+///   the Session at once, dropping a line it has held. A closing handshake (either side's close
+///   frame) ends it when the client closes TCP, or after kClosingTimeout at the latest.
 ///
 /// Every member runs on the I/O thread, the socket's executor.
 class WebSocketConnection final : public Connection {
  public:
+  /// How long a closing handshake may take, from either side's close frame until the client has
+  /// closed TCP, before the socket is closed anyway. A browser closes at once; a client that never
+  /// does is closed after this, and with it its Session, also while a line waits on `*OPC?`.
+  static constexpr std::chrono::seconds kClosingTimeout{1};
+
   /// Serves the client at `peer` on `socket`, a connection just accepted, once its upgrade request
   /// comes from one of `allowed_origins`, which must stay until the connection has closed (the
   /// server's, which closes its connections before it goes).
@@ -72,7 +79,8 @@ class WebSocketConnection final : public Connection {
   /// Runs the oldest line that waited, if any, and reads on.
   void next_line();
   /// Ends the Session at once and closes the WebSocket with `code` (unlike `close`): sends the
-  /// close frame and waits for the client's, at most the idle timeout, then closes the socket and
+  /// close frame and waits for the client's (kClosingTimeout at most, or the idle timeout while the
+  /// frame waits behind a write the client is not reading), then closes the socket and
   /// logs `reason`.
   void close_with_code(boost::beast::websocket::close_code code, std::string_view reason);
   void close_socket() override;
