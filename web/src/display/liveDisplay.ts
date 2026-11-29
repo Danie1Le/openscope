@@ -204,6 +204,7 @@ export class LiveDisplay {
         const { reply } = await socket.query(frameLine(channels));
         const frame = parseFrame(reply, channels);
         if (generation !== this.#generation) return;
+        if (frame === null) continue; // Read from two captures: the next frame reads again.
         this.#pending = frame;
         // Only on a change: each update renders the page again, and frames come every few ms.
         const { enabled, frameError } = this.#state;

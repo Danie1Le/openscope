@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionError } from "../scpi/errors";
-import { DEFAULT_ENGINE_URL as URL, type ScpiSocket } from "../scpi/socket";
+import { DEFAULT_ENGINE_URL as URL, NEXT_ERROR, type ScpiSocket } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
 import { block, bytes, float32Bytes, PREAMBLE } from "../test/bytes";
 import { type FakeWebSocket, NO_ERROR, openFake } from "../test/fakeWebSocket";
@@ -23,6 +23,8 @@ class Engine {
   frameErrors: string[] = [];
   /** Whether a frame line with errors replies what came before them (false: a syntax error). */
   repliesBeforeErrors = true;
+  /** The samples each waveform sends; PREAMBLE gives its record length as 4. */
+  samples = [1, -1, 0.5, 0];
   readonly #queue: string[] = [];
 
   constructor(
@@ -31,7 +33,7 @@ class Engine {
     readonly url: string,
   ) {
     socket.respond = (line) => {
-      if (line !== "SYST:ERR?") this.lines.push(line);
+      if (line !== NEXT_ERROR) this.lines.push(line);
       setTimeout(() => {
         this.#answer(line);
       }, REPLY_MS);
@@ -39,7 +41,7 @@ class Engine {
   }
 
   #answer(line: string): void {
-    if (line === "SYST:ERR?") {
+    if (line === NEXT_ERROR) {
       this.socket.receive(bytes(this.#queue.shift() ?? NO_ERROR));
       return;
     }
@@ -54,7 +56,7 @@ class Engine {
         return;
       }
       const waveforms = [...line.matchAll(/SOUR CHAN\d/g)].map(() =>
-        bytes(";", PREAMBLE, ";", block(float32Bytes([1, -1, 0.5, 0]))),
+        bytes(";", PREAMBLE, ";", block(float32Bytes(this.samples))),
       );
       this.socket.receive(bytes(`${stamp};${states}`, ...waveforms));
     } else if (line === "BAD") {
@@ -278,6 +280,23 @@ describe("LiveDisplay frames", () => {
     expect(live.state.message).toContain("1001");
     animate();
     expect(animationFrames).toHaveLength(0);
+  });
+
+  it("skips a frame whose preamble and data came from two captures, and reads on", async () => {
+    const live = await connected();
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    animate();
+    const before = drawn.length;
+    engine.samples = [1, 2, 3, 4, 5, 6]; // ACQ:POIN changed between PRE? and DATA?
+    await vi.advanceTimersByTimeAsync(3 * REPLY_MS);
+    animate();
+    expect(live.state.connection).toBe("connected");
+    expect(drawn).toHaveLength(before);
+    engine.samples = [0, 0, 0, 0];
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    animate();
+    expect(drawn).toHaveLength(before + 1);
+    expect(Array.from(drawn.at(-1)?.[0]?.samples ?? [])).toEqual([0, 0, 0, 0]);
   });
 
   it("disconnects on a frame it cannot read", async () => {
