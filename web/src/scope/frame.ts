@@ -61,25 +61,28 @@ export function frameLine(channels: readonly ChannelNumber[]): string {
   return [READ_CLOCK, ...states, ...waveforms].join(";");
 }
 
-/** Reads the reply to `frameLine(channels)`. Throws ProtocolError when it is not one. */
-export function parseFrame(reply: Uint8Array, channels: readonly ChannelNumber[]): Frame {
-  const fields = splitReply(reply);
-  if (fields.length !== HEAD_FIELDS + 2 * channels.length) {
+/**
+ * Reads the reply to `frameLine(channels)`. Throws ProtocolError when it is not one. Returns null
+ * when a channel's sample count differs from its preamble's record length: while Running, `PRE?`
+ * and `DATA?` may read two captures, taken at two record lengths if another Session changed
+ * `ACQ:POIN` between them (docs/scpi-reference.md, Consistency model). The next frame reads again.
+ */
+export function parseFrame(reply: Uint8Array, channels: readonly ChannelNumber[]): Frame | null {
+  const expected = HEAD_FIELDS + 2 * channels.length;
+  const fields = splitReply(reply, expected);
+  if (fields.length !== expected) {
     throw new ProtocolError(
       `a frame of ${String(channels.length)} channels with ${String(fields.length)} fields`,
     );
   }
-  const waveforms = channels.map((channel, index) => {
+  const waveforms: Waveform[] = [];
+  for (const [index, channel] of channels.entries()) {
     const at = HEAD_FIELDS + 2 * index;
     const preamble = parsePreamble(text(field(fields, at)));
     const samples = float32Values(blockPayload(field(fields, at + 1)));
-    if (samples.length !== preamble.recordLength) {
-      throw new ProtocolError(
-        `CH${String(channel)} sent ${String(samples.length)} samples; its record length is ${String(preamble.recordLength)}`,
-      );
-    }
-    return { channel, preamble, samples };
-  });
+    if (samples.length !== preamble.recordLength) return null;
+    waveforms.push({ channel, preamble, samples });
+  }
   return {
     engineTime: parseClock(text(field(fields, 0))),
     enabled: channelStates(fields),
@@ -93,7 +96,7 @@ export function parseFrame(reply: Uint8Array, channels: readonly ChannelNumber[]
  */
 export function readChannelStates(reply: Uint8Array): boolean[] | null {
   try {
-    return channelStates(splitReply(reply));
+    return channelStates(splitReply(reply, HEAD_FIELDS + 2 * CHANNELS.length));
   } catch {
     return null;
   }

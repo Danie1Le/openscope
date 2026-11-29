@@ -69,22 +69,29 @@ describe("parseFrame", () => {
 
   it("reads the stamp, the channel states and each channel's waveform", () => {
     const frame = parseFrame(reply, [1, 3]);
-    expect(frame.engineTime).toBe(1764400000000);
-    expect(frame.enabled).toEqual([true, false, true, false]);
-    expect(frame.waveforms.map((waveform) => waveform.channel)).toEqual([1, 3]);
-    expect(Array.from(frame.waveforms[0]?.samples ?? [])).toEqual([0.5, -0.5, 1, -1]);
-    expect(frame.waveforms[1]?.preamble).toMatchObject({ scale: 2, offset: 1, untriggered: true });
+    expect(frame?.engineTime).toBe(1764400000000);
+    expect(frame?.enabled).toEqual([true, false, true, false]);
+    expect(frame?.waveforms.map((waveform) => waveform.channel)).toEqual([1, 3]);
+    expect(Array.from(frame?.waveforms[0]?.samples ?? [])).toEqual([0.5, -0.5, 1, -1]);
+    expect(frame?.waveforms[1]?.preamble).toMatchObject({ scale: 2, offset: 1, untriggered: true });
   });
 
   it("reads a frame of no channels", () => {
     const frame = parseFrame(bytes("1764400000000000;0;0;0;0"), []);
-    expect(frame.waveforms).toEqual([]);
-    expect(frame.enabled).toEqual([false, false, false, false]);
+    expect(frame?.waveforms).toEqual([]);
+    expect(frame?.enabled).toEqual([false, false, false, false]);
   });
 
-  it("rejects data whose length differs from the record length", () => {
-    const short = bytes("1;1;0;0;0;", PREAMBLE, ";", block(float32Bytes([1, 2, 3])));
-    expect(() => parseFrame(short, [1])).toThrow(/3 samples.*record length is 4/);
+  it("gives no frame when a channel's preamble and data came from two captures", () => {
+    // While Running, PRE? and DATA? may read two captures; another Session can change ACQ:POIN
+    // between them (docs/scpi-reference.md, Consistency model). Skip the frame, do not fail.
+    const mixed = bytes("1;1;0;0;0;", PREAMBLE, ";", block(float32Bytes([1, 2, 3, 4, 5, 6])));
+    expect(parseFrame(mixed, [1])).toBeNull();
+  });
+
+  it("rejects a reply with more fields than the line asked for before reading them", () => {
+    const reply = bytes("1;0;0;0;0", ";".repeat(1000));
+    expect(() => parseFrame(reply, [])).toThrow("more than 5 fields");
   });
 
   it.each([
@@ -109,6 +116,11 @@ describe("readChannelStates", () => {
       true,
       false,
     ]);
+  });
+
+  it("reads them from a reply an error stopped after a channel's waveform", () => {
+    const reply = bytes("1;1;1;0;0;", PREAMBLE, ";", block(float32Bytes([1, 2, 3, 4])));
+    expect(readChannelStates(reply)).toEqual([true, true, false, false]);
   });
 
   it("reads them from a whole frame", () => {
