@@ -135,7 +135,7 @@ build/release/src/openscope-engine --ws-port 5026   # allows the dev server's or
 cd web && npm ci && npm run dev                      # http://127.0.0.1:5173
 ```
 
-The page connects to `ws://127.0.0.1:5026`. To use another engine, add `?engine=ws://host:port` to the page's address or change the Engine field. A page served from any other origin must be allowed with `--ws-origin <origin>`. Each frame is one SCPI line: the engine's clock (`SYST:CLOC?`), the channel states, and each enabled channel's `WAV:PRE?` and `WAV:DATA?` as a float32 block. Each trace is drawn with min/max decimation per pixel column on a 10 x 8 division grid.
+The page connects to `ws://127.0.0.1:5026`. To use another engine, add `?engine=ws://host:port` to the page's address or change the Engine field. The page connects on load only to an engine on this machine (`127.0.0.1`, `localhost` or `[::1]`); for any other host it fills in the field and waits for Connect. A page served from any other origin must be allowed with `--ws-origin <origin>`. Each frame is one SCPI line: the engine's clock (`SYST:CLOC?`), the channel states, and each enabled channel's `WAV:PRE?` and `WAV:DATA?` as a float32 block. Each trace is drawn with min/max decimation per pixel column on a 10 x 8 division grid.
 
 The overlay shows the frame rate and the end-to-end delay (p50, p95 and max), measured from the engine's clock stamp to the end of the draw calls. A handshake of `SYST:CLOC?` round trips aligns the two clocks, using the one with the shortest round trip. The same numbers are on `window.__openscopeMetrics`.
 

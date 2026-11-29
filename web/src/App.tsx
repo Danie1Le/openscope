@@ -5,7 +5,7 @@ import {
   LiveDisplay,
   NOT_CONNECTED,
 } from "./display/liveDisplay";
-import { DEFAULT_ENGINE_URL } from "./scpi/socket";
+import { startingEngine } from "./display/engineUrl";
 import { CHANNEL_COLORS, drawScreen } from "./scope/draw";
 import { CHANNELS, type Waveform } from "./scope/frame";
 
@@ -19,11 +19,6 @@ declare global {
 /** How often the overlay refreshes; drawing itself runs on every animation frame. */
 const OVERLAY_INTERVAL_MS = 250;
 
-/** The engine URL: `?engine=ws://...` in the page's address, or the default. */
-function initialEngineUrl(): string {
-  return new URLSearchParams(window.location.search).get("engine") ?? DEFAULT_ENGINE_URL;
-}
-
 /** Paints the screen and `waveforms` over the whole of `canvas`, once it is mounted. */
 function paint(canvas: HTMLCanvasElement | null, waveforms: readonly Waveform[]): void {
   const context = canvas?.getContext("2d");
@@ -36,7 +31,7 @@ export function App() {
   const live = useRef<LiveDisplay | null>(null);
   const [state, setState] = useState<DisplayState>(NOT_CONNECTED);
   const [metrics, setMetrics] = useState<DisplayMetrics | null>(null);
-  const [url, setUrl] = useState(initialEngineUrl);
+  const [url, setUrl] = useState(() => startingEngine(window.location.search).url);
 
   useEffect(() => {
     const display = new LiveDisplay({
@@ -50,7 +45,8 @@ export function App() {
       configurable: true,
       get: () => display.metrics(),
     });
-    void display.connect(initialEngineUrl());
+    const engine = startingEngine(window.location.search);
+    if (engine.connectNow) void display.connect(engine.url);
     const overlay = setInterval(() => {
       setMetrics(display.metrics());
     }, OVERLAY_INTERVAL_MS);
