@@ -24,6 +24,12 @@ function initialEngineUrl(): string {
   return new URLSearchParams(window.location.search).get("engine") ?? DEFAULT_ENGINE_URL;
 }
 
+/** Paints the screen and `waveforms` over the whole of `canvas`, once it is mounted. */
+function paint(canvas: HTMLCanvasElement | null, waveforms: readonly Waveform[]): void {
+  const context = canvas?.getContext("2d");
+  if (canvas && context) drawScreen(context, canvas.width, canvas.height, waveforms);
+}
+
 /** The live display: a scope screen, its controls and the metrics overlay. */
 export function App() {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -34,10 +40,8 @@ export function App() {
 
   useEffect(() => {
     const display = new LiveDisplay({
-      draw: (waveforms: readonly Waveform[]) => {
-        const element = canvas.current;
-        const context = element?.getContext("2d");
-        if (element && context) drawScreen(context, element.width, element.height, waveforms);
+      draw: (waveforms) => {
+        paint(canvas.current, waveforms);
       },
     });
     live.current = display;
@@ -65,8 +69,7 @@ export function App() {
     const resize = () => {
       element.width = Math.round(element.clientWidth * window.devicePixelRatio);
       element.height = Math.round(element.clientHeight * window.devicePixelRatio);
-      const context = element.getContext("2d");
-      if (context) drawScreen(context, element.width, element.height, []);
+      paint(element, []);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(element);

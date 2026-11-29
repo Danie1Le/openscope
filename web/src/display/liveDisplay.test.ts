@@ -25,7 +25,11 @@ class Engine {
   repliesBeforeErrors = true;
   readonly #queue: string[] = [];
 
-  constructor(readonly socket: FakeWebSocket) {
+  constructor(
+    readonly socket: FakeWebSocket,
+    /** The address the display opened. */
+    readonly url: string,
+  ) {
     socket.respond = (line) => {
       if (line !== "SYST:ERR?") this.lines.push(line);
       setTimeout(() => {
@@ -80,9 +84,9 @@ function animate(): void {
 
 function display(overrides: { open?: (url: string) => Promise<ScpiSocket> } = {}): LiveDisplay {
   return new LiveDisplay({
-    open: async () => {
+    open: async (url) => {
       const { socket, engine: fake } = await openFake({ now });
-      engine = new Engine(fake);
+      engine = new Engine(fake, url);
       engines.push(engine);
       return socket;
     },
@@ -121,7 +125,7 @@ describe("LiveDisplay.connect", () => {
     const states: string[] = [];
     live.onChange = (state) => states.push(state.connection);
     const connecting = live.connect(URL);
-    expect(live.state).toMatchObject({ connection: "connecting", url: URL });
+    expect(live.state.connection).toBe("connecting");
     await vi.advanceTimersByTimeAsync(4 * REPLY_MS);
     await connecting;
     expect(engine.lines.slice(0, 4)).toEqual(Array(4).fill("SYST:CLOC?"));
@@ -159,7 +163,8 @@ describe("LiveDisplay.connect", () => {
     const second = live.connect("ws://elsewhere");
     await vi.advanceTimersByTimeAsync(8 * REPLY_MS);
     await Promise.all([first, second]);
-    expect(live.state).toMatchObject({ connection: "connected", url: "ws://elsewhere" });
+    expect(live.state.connection).toBe("connected");
+    expect(engines.map((opened) => opened.url)).toEqual([URL, "ws://elsewhere"]);
     expect(engines).toHaveLength(2);
     expect(engines[0]?.socket.closedWith).not.toBeNull();
     expect(engines[0]?.lines.every((line) => line === "SYST:CLOC?")).toBe(true);
@@ -214,6 +219,18 @@ describe("LiveDisplay frames", () => {
     // 10 ms, plus the 0.5 ms the handshake overestimates the offset by: the engine stamps on
     // answering, not half-way through the round trip as the handshake assumes.
     expect(live.metrics().delayMs).toEqual({ p50: 10.5, p95: 10.5, max: 10.5 });
+  });
+
+  it("changes its state only when a frame changes something", async () => {
+    const live = await connected();
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    const changes = vi.fn();
+    live.onChange = changes;
+    await vi.advanceTimersByTimeAsync(10 * REPLY_MS);
+    expect(changes).not.toHaveBeenCalled();
+    engine.enabled = [true, true, false, false];
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    expect(changes).toHaveBeenCalledTimes(1);
   });
 
   it("follows the engine's channel states, reading each enabled channel", async () => {

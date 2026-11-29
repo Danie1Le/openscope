@@ -5,8 +5,8 @@
  */
 import { type ClockOffset, endToEndDelay, measureClockOffset } from "../metrics/clock";
 import { FrameRate, RollingStats, type Summary } from "../metrics/metrics";
-import { ProtocolError, ScpiError } from "../scpi/errors";
-import { DEFAULT_ENGINE_URL, ScpiSocket, wallClock } from "../scpi/socket";
+import { ScpiError } from "../scpi/errors";
+import { ScpiSocket, wallClock } from "../scpi/socket";
 import {
   CHANNELS,
   type ChannelNumber,
@@ -24,8 +24,6 @@ const DELAYS_KEPT = 1000;
 export interface DisplayState {
   /** "connecting" covers opening the WebSocket and the clock handshake. */
   readonly connection: "connecting" | "connected" | "disconnected";
-  /** The engine's address, as last passed to `connect`. */
-  readonly url: string;
   /** Why the display disconnected, or the error the last command queued. */
   readonly message: string | null;
   /** The error the newest frame line queued, such as -230 before the first capture. */
@@ -37,7 +35,6 @@ export interface DisplayState {
 /** A display before it first connects. */
 export const NOT_CONNECTED: DisplayState = {
   connection: "disconnected",
-  url: DEFAULT_ENGINE_URL,
   message: null,
   frameError: null,
   enabled: CHANNELS.map(() => false),
@@ -137,7 +134,7 @@ export class LiveDisplay {
     this.#clock = null;
     this.#frames = 0;
     this.#errorFrames = 0;
-    this.#update({ connection: "connecting", url, message: null, frameError: null });
+    this.#update({ connection: "connecting", message: null, frameError: null });
     let socket: ScpiSocket | null = null;
     try {
       socket = await this.#open(url);
@@ -150,7 +147,7 @@ export class LiveDisplay {
       this.#clock = clock;
     } catch (error) {
       socket?.close();
-      if (generation === this.#generation) this.#end(generation, error);
+      this.#end(generation, error);
       return;
     }
     socket.onClose = (reason) => {
@@ -204,12 +201,15 @@ export class LiveDisplay {
     while (generation === this.#generation) {
       const channels = CHANNELS.filter((channel) => this.#state.enabled[channel - 1]);
       try {
-        const { reply } = await socket.run(frameLine(channels));
-        if (reply === null) throw new ProtocolError("a frame line sent no reply");
+        const { reply } = await socket.query(frameLine(channels));
         const frame = parseFrame(reply, channels);
         if (generation !== this.#generation) return;
         this.#pending = frame;
-        this.#update({ enabled: frame.enabled, frameError: null });
+        // Only on a change: each update renders the page again, and frames come every few ms.
+        const { enabled, frameError } = this.#state;
+        if (frameError !== null || frame.enabled.some((on, index) => on !== enabled[index])) {
+          this.#update({ enabled: frame.enabled, frameError: null });
+        }
       } catch (error) {
         if (generation !== this.#generation) return;
         if (!(error instanceof ScpiError)) {
