@@ -18,7 +18,7 @@ import {
 } from "../scope/frame";
 
 /** End-to-end delays kept for the percentiles: about 15 s at 60 frames per second. */
-const DELAYS_KEPT = 1000;
+export const DELAYS_KEPT = 1000;
 
 /** What the page shows about the connection and the channels; it changes with each event. */
 export interface DisplayState {

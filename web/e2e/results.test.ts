@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { DELAYS_KEPT, type DisplayMetrics } from "../src/display/liveDisplay";
+import {
+  allChannelsOn,
+  CHANNEL_SWITCHES,
+  periodCounts,
+  replyOrError,
+  SETTINGS_QUERY,
+} from "./results";
+
+/** Page metrics with the counts given and the rest as after a handshake. */
+function metrics(frames: number, errorFrames = 0): DisplayMetrics {
+  return {
+    frames,
+    errorFrames,
+    framesPerSecond: 60,
+    delayMs: { p50: 1, p95: 2, max: 3 },
+    clockOffsetMs: 0,
+    roundTripMs: 0.2,
+  };
+}
+
+describe("the channel settings", () => {
+  it("turns on every channel but CH1, which *RST turns on", () => {
+    expect(CHANNEL_SWITCHES).toEqual(["CH2", "CH3", "CH4"]);
+  });
+
+  it("reads back the sample rate, the record length and every channel's state", () => {
+    expect(SETTINGS_QUERY).toBe(
+      "ACQ:SRAT?;POIN?;:CHAN1:DISP?;:CHAN2:DISP?;:CHAN3:DISP?;:CHAN4:DISP?",
+    );
+  });
+
+  it.each([
+    ["1E+06;10000;1;1;1;1", true],
+    ["1E+06;10000;1;1;1;0", false],
+    ["1E+06;10000;1;1;1", false],
+    ["1E+06;10000;1;1;1;1;1", false],
+    ["error: connect ECONNREFUSED", false],
+  ])("reads %j as every channel on: %s", (reply, expected) => {
+    expect(allChannelsOn(reply)).toBe(expected);
+  });
+});
+
+describe("periodCounts", () => {
+  it("counts frames and error frames from the period's start, not from the connect", () => {
+    expect(periodCounts(metrics(40, 2), metrics(1840, 5))).toMatchObject({
+      frames: 1800,
+      errorFrames: 3,
+    });
+  });
+
+  it("takes the delays the page kept, all inside the period when it drew more", () => {
+    expect(periodCounts(metrics(40), metrics(1840))).toMatchObject({
+      delayFrames: DELAYS_KEPT,
+      delayFramesBeforePeriod: 0,
+    });
+  });
+
+  it("says how many kept delays come from before the period when it drew fewer", () => {
+    expect(periodCounts(metrics(40), metrics(940))).toMatchObject({
+      frames: 900,
+      delayFrames: 940,
+      delayFramesBeforePeriod: 40,
+    });
+  });
+});
+
+describe("replyOrError", () => {
+  it("gives the reply", async () => {
+    await expect(replyOrError(Promise.resolve("1E+06"))).resolves.toBe("1E+06");
+  });
+
+  it("gives an engine that does not answer as an error to record, not a throw", async () => {
+    await expect(replyOrError(Promise.reject(new Error("connect ECONNREFUSED")))).resolves.toBe(
+      "error: connect ECONNREFUSED",
+    );
+  });
+});
