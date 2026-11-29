@@ -28,6 +28,7 @@ target_compile_definitions(openscope PRIVATE OPENSCOPE_VERSION="${PROJECT_VERSIO
 
 # The SCPI server over TCP (#13), apart from the instrument so only transports need Boost.Asio.
 add_library(openscope_server
+  openscope/server/connection.cpp
   openscope/server/idle_timer.cpp
   openscope/server/json_log.cpp
   openscope/server/scpi_server.cpp

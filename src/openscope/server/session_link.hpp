@@ -4,7 +4,6 @@
 #include <boost/asio/strand.hpp>
 #include <boost/asio/thread_pool.hpp>
 #include <chrono>
-#include <cstddef>
 #include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>  // IWYU pragma: keep (the definition of ordered_json)
@@ -17,22 +16,6 @@
 #include "openscope/server/json_log.hpp"
 
 namespace openscope {
-
-/// The most bytes of one line, terminator included, that a connection keeps: a TCP connection cuts
-/// a longer line short, and a WebSocket connection closes on a longer message (#90). Two more than
-/// the longest line the Instrument runs: a kept line that loses its `\r\n` or `\r` must still be
-/// over the limit when the real line is, so the Instrument rejects every line that is too long.
-inline constexpr std::size_t kKeptLineLength = Instrument::kMaxLineLength + 2;
-
-/// How many bytes a connection takes in ahead of the line it runs before it stops reading (4 KB):
-/// enough that a client's disconnect behind a held line is seen at once, few enough that a client
-/// that sends faster than it reads is slowed by TCP instead of filling memory.
-inline constexpr std::size_t kReadAheadBytes = 4096;
-
-/// Writes a `refuse` event: a client turned away before it had a Session, with its `peer`, the
-/// `reason` and then `fields`.
-void log_refusal(JsonLog& log, std::string_view peer, std::string_view reason,
-                 const nlohmann::ordered_json& fields = nlohmann::ordered_json::object());
 
 /// What every connection of one server shares, whatever its transport: the Instrument its
 /// Sessions are on, the thread pool their lines run on, the log and the idle timeout. All of it

@@ -14,6 +14,7 @@
 #include <tuple>
 #include <utility>
 
+#include "openscope/server/connection.hpp"
 #include "openscope/server/session_link.hpp"
 
 namespace openscope {

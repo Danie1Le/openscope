@@ -32,13 +32,6 @@ SessionLink::SessionLink(const ConnectionContext& context, asio::any_io_executor
         asio::post(strand, std::move(work));
       })) {}
 
-void log_refusal(JsonLog& log, std::string_view peer, std::string_view reason,
-                 const nlohmann::ordered_json& fields) {
-  nlohmann::ordered_json named = {{"peer", peer}, {"reason", reason}};
-  named.update(fields);
-  log.write("refuse", named);
-}
-
 void SessionLink::log(std::string_view event, const nlohmann::ordered_json& fields) const {
   nlohmann::ordered_json named = {{"session", static_cast<std::uint64_t>(session_)},
                                   {"peer", peer_}};
