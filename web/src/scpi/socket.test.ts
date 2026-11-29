@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { block, bytes, texts } from "../test/bytes";
 import { FakeWebSocket, NO_ERROR, openFake } from "../test/fakeWebSocket";
 import { ConnectionError, ProtocolError, ReplyTimeoutError, ScpiError } from "./errors";
-import { MAX_REPLY_BYTES, ScpiSocket, type ScpiSocketOptions } from "./socket";
+import {
+  DEFAULT_ENGINE_URL as URL,
+  MAX_REPLY_BYTES,
+  ScpiSocket,
+  type ScpiSocketOptions,
+} from "./socket";
 
-const URL = "ws://127.0.0.1:5026";
 const TIMEOUT_MS = 1000;
 
 /** The fake WebSocket the last `ScpiSocket.open` created. */
@@ -203,6 +207,16 @@ describe("ScpiSocket.run", () => {
     await expect(socket.run(line)).rejects.toThrow(TypeError);
     expect(fake.sent).toEqual([]);
     expect(socket.closed).toBe(false);
+  });
+
+  it("sends every ASCII byte but the newline, a carriage return included", async () => {
+    const socket = await connected();
+    const line = String.fromCharCode(...Array.from({ length: 128 }, (_, code) => code)).replace(
+      "\n",
+      "",
+    );
+    void socket.run(line);
+    expect(fake.sent[0]).toBe(line);
   });
 });
 

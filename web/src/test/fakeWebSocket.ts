@@ -1,4 +1,9 @@
-import { ScpiSocket, type ScpiSocketOptions, type WebSocketLike } from "../scpi/socket";
+import {
+  DEFAULT_ENGINE_URL,
+  ScpiSocket,
+  type ScpiSocketOptions,
+  type WebSocketLike,
+} from "../scpi/socket";
 
 type Listener = (event: never) => void;
 
@@ -66,7 +71,7 @@ export async function openFake(
   options: ScpiSocketOptions = {},
 ): Promise<{ socket: ScpiSocket; engine: FakeWebSocket }> {
   const engines: FakeWebSocket[] = [];
-  const opening = ScpiSocket.open("ws://127.0.0.1:5026", {
+  const opening = ScpiSocket.open(DEFAULT_ENGINE_URL, {
     ...options,
     createSocket: (url) => {
       const engine = new FakeWebSocket(url);

@@ -27,8 +27,6 @@ const NEXT_ERROR = "SYST:ERR?";
  * line, so a line that replied an entry could not be told from that check.
  */
 const ERROR_QUERY = /ERR(?:OR)?(?::NEXT)?\?/i;
-/** Lines are ASCII, and `\n` (or `\r\n`) would end one inside the engine. */
-const UNSENDABLE = /[\u0080-￿]|\n/;
 /** Close code 1000, normal closure. */
 const NORMAL_CLOSURE = 1000;
 
@@ -45,6 +43,18 @@ export interface WebSocketLike {
   ): void;
 }
 
+/** The engine's WebSocket address when it runs with `--ws-port 5026` (#90). */
+export const DEFAULT_ENGINE_URL = "ws://127.0.0.1:5026";
+
+/**
+ * The browser's wall clock in milliseconds since the Unix epoch, at `performance.now()`
+ * resolution: the clock the engine's `SYST:CLOC?` stamps are compared with.
+ */
+export function wallClock(): number {
+  return performance.timeOrigin + performance.now();
+}
+
+/** How `ScpiSocket.open` connects; every field has a default for the browser. */
 export interface ScpiSocketOptions {
   /** Milliseconds a line's whole answer (reply and error check) may take; also bounds opening. */
   timeoutMs?: number;
@@ -122,11 +132,11 @@ export class ScpiSocket {
     });
   }
 
-  /** Connects to the engine at `url` (such as `ws://127.0.0.1:5026`). */
+  /** Connects to the engine at `url`, such as DEFAULT_ENGINE_URL. */
   static open(url: string, options: ScpiSocketOptions = {}): Promise<ScpiSocket> {
     const {
       timeoutMs = 10_000,
-      now = () => performance.timeOrigin + performance.now(),
+      now = wallClock,
       createSocket = (address: string) => new WebSocket(address),
     } = options;
     return new Promise((resolve, reject) => {
@@ -171,7 +181,8 @@ export class ScpiSocket {
    * the client stays open.
    */
   run(line: string): Promise<Response> {
-    if (UNSENDABLE.test(line)) {
+    // Lines are ASCII (each character one UTF-8 byte), and `\n` would end one inside the engine.
+    if (line.includes("\n") || new TextEncoder().encode(line).length !== line.length) {
       return Promise.reject(new TypeError("a line must be ASCII and cannot hold a newline"));
     }
     if (ERROR_QUERY.test(line)) {
