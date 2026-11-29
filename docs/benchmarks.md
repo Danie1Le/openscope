@@ -215,3 +215,41 @@ FREQ, PER and DUTY each used to search a channel for whole cycles (two edge pass
 | After | 61.6 ms | 62.2 ms | 64.8 ms |
 
 Every one of the 40 results (10 measurements on 4 channels) has the same status and the same bits before and after. `live_run 20 1E6 1048576` dropped no block and discarded no capture before or after.
+
+## Live web display ([#91](https://github.com/Danie1Le/openscope/issues/91))
+
+`web/e2e/live.spec.ts` runs the built web display in headless Chromium against the release engine, both on the same machine, and reads the numbers the page itself measures (`window.__openscopeMetrics`). The **Web display e2e** CI job runs it on every pull request and prints the results to its step summary and log. As with the other benchmarks, they are reported, not gated: the test checks only that frames arrive, the frame rate is above 0 and the delays are finite and not negative.
+
+```sh
+CXX=g++-14 cmake --preset release && cmake --build --preset release --target openscope_engine_main
+cd web && npx playwright install chromium
+OPENSCOPE_ENGINE_PATH=$PWD/../build/release/src/openscope-engine npm run e2e   # writes e2e-results.json
+```
+
+How it measures:
+
+- **Setup.** The engine runs with `--port 0 --ws-port 0 --ws-origin http://127.0.0.1:4173`, and the page is served by `vite preview` and opened at `?engine=ws://127.0.0.1:<port>` in a 1280 x 720 viewport. The test switches CH2 to CH4 on through the page's own switches, keeping the `*RST` acquisition settings, then reconnects so the statistics cover the measurement alone. At the end it reads the settings back over TCP: `ACQ:SRAT?;POIN?` and the four channel states.
+- **Window.** 30 s, timed on the test's monotonic clock. Each display frame is one SCPI line, read as soon as the previous one is answered: `SYST:CLOC?`, the four channel states, then `WAV:PRE?` and `WAV:DATA?` (float32) for each enabled channel. The newest frame read is drawn on each `requestAnimationFrame`.
+- **Frame rate.** The average is the frames drawn in the window divided by its length. The final rate is the page's own reading at the end: frames per second over the last second of `requestAnimationFrame` timestamps.
+- **End-to-end delay.** For each frame drawn: the browser's clock right after the draw calls (`performance.timeOrigin + performance.now()`), minus the engine's `SYST:CLOC?` stamp from the same line, moved onto the browser's clock by the clock offset. The engine takes the stamp before it reads the waveforms, so the delay covers the engine reading them, the transfer, parsing, the wait for the next animation frame and drawing.
+- **Clock offset.** At connect the page sends 16 `SYST:CLOC?` lines one after another and keeps the one with the shortest round trip. The offset is the engine's stamp minus the midpoint of that round trip, so it is right to within half the round trip. Both clocks here are the same machine's, so the offset is near 0.
+- **Percentiles.** The page keeps the delays of the newest 1000 frames since it connected: nearest-rank p50 and p95, and the maximum.
+- **Clock steps.** The engine stamps with the wall clock and the page counts on from the offset with its monotonic clock, so a wall-clock step or slew during the window would land whole in every delay. The test measures how far the wall clock moved against the monotonic clock over the window, and fails above 5 ms. A first local run on Docker Desktop (WSL2), before this check, read a delay of about 700 ms because the host's clock stepped back by about that much during the window.
+
+Measured in [CI run 46320593559](https://github.com/Danie1Le/openscope/actions/runs/46320593559) (job [Web display e2e](https://github.com/Danie1Le/openscope/actions/runs/46320593559/job/141527556600)) at commit 02722778de06f00dabc0e151150a77136a7af081, on the GitHub-hosted `ubuntu-24.04` runner (image ubuntu24 20261122.23.1, Linux X64, 4 CPUs, AMD EPYC 7763 64-Core Processor), Chromium 159.0.8154.6 (Playwright 1.65.1, headless), release engine built with g++-14. Copied from the job's summary:
+
+| Setting or result | Value |
+|---|---|
+| Acquisition (`ACQ:SRAT?;POIN?` and CH1 to CH4 on) | `1E+06;10000;1;1;1;1`: 1 MS/s, 10000 points, 4 channels |
+| Window | 30.010606852000002 s |
+| Wall clock against monotonic clock over the window | 0.3931479999992007 ms |
+| Frames drawn in the window | 1800 |
+| Average frame rate | 59.978793793703055 fps |
+| Frame rate at the end (last second) | 60.00600060006014 fps |
+| End-to-end delay, p50 / p95 / max (newest 1000 frames) | 2.364013671875 / 6.9580078125 / 18.576904296875 ms |
+| Frames the engine answered with an error | 0 |
+| Clock offset (engine minus browser) | 0.05908203125 ms |
+| Handshake round trip it came from | 0.2998046875 ms |
+| Engine `live` events (blocks dropped or samples skipped) | none |
+
+What the table shows: with all four channels of 10000 points on, headless Chromium drew 60 frames per second. For the median frame, its draw calls ended 2.4 ms after the engine stamped the line, and for the slowest of the 1000, 18.6 ms after. A frame read just after a repaint waits for the next one, up to 16.7 ms at 60 fps, and that wait is part of the delay.
