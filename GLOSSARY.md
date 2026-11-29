@@ -163,3 +163,11 @@ _Avoid_: Resolution bandwidth, frequency resolution
 **Timebase**:
 The horizontal viewport (seconds per division and position) over a capture. It changes what is shown, never what is captured.
 _Avoid_: Horizontal acquisition settings
+
+**Display frame**:
+What the live display draws at once: the waveforms of the enabled channels that one SCPI line read, stamped with the engine's clock. While Running, two of its channels may come from two captures.
+_Avoid_: Capture (for what is drawn), screen
+
+**End-to-end delay**:
+The time from the engine stamping a display frame's line to the end of the calls that draw it, with the two clocks aligned by a handshake of `SYST:CLOC?` round trips.
+_Avoid_: Latency (alone: the SCPI latency of NFR-4 is a different number)
