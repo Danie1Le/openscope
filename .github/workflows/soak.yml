@@ -9,14 +9,20 @@ on:
         description: How long the engine runs under load, in whole seconds (1 to 18000)
         default: "3600"
         required: true
+      runner:
+        description: The hosted runner, x86-64 or arm64; run both to compare their live counters
+        type: choice
+        options: [ubuntu-24.04, ubuntu-24.04-arm]
+        default: ubuntu-24.04
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   soak:
-    name: Soak (${{ inputs.seconds }} s)
-    runs-on: ubuntu-24.04
+    name: Soak (${{ inputs.seconds }} s, ${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
     # The longest a hosted job may run; the soak step has its own, shorter bound.
     timeout-minutes: 360
     env:
@@ -41,12 +47,27 @@ jobs:
         timeout-minutes: 315
         env:
           OPENSCOPE_ENGINE_PATH: ${{ github.workspace }}/build/release/src/openscope-engine
+          PYTHONUNBUFFERED: "1" # The log shows the test's lines as they come, through tee.
+        # Explicit shell: bash adds -o pipefail, so the test's exit status survives tee.
+        shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements-dev.txt -e .
+          status=0
           # SIGINT lets pytest end the session and write its report; KILL if it does not.
           timeout --signal=INT --kill-after=60 "$((OPENSCOPE_SOAK_SECONDS + 600))" \
-            "$RUNNER_TEMP/venv/bin/pytest" --soak -m soak -s -ra --junitxml=pytest-soak.xml
+            "$RUNNER_TEMP/venv/bin/pytest" --soak -m soak -s -ra --junitxml=pytest-soak.xml \
+            | tee soak.txt || status=$?
+          # The run's numbers on its page: the machine, the compiler, and the test's own lines
+          # (acquisition read back from the engine, rounds and memory, the `stopping` counters).
+          { echo "### Soak (${OPENSCOPE_SOAK_SECONDS} s) on $(uname -m)"; echo '```'
+            echo "Compiler: $("$CXX" --version | head -n 1)"
+            grep -E '^(Acquisition|Rounds per worker|Live counters at stopping)' soak.txt || true
+            grep -q '^Live counters at stopping' soak.txt \
+              || echo "No live counters: the test failed before it stopped the engine."
+            tail -n 1 soak.txt
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
       - name: Publish soak results (JUnit XML)
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

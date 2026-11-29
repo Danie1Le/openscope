@@ -135,6 +135,10 @@ def test_the_engine_holds_up_under_load(engine, open_client):
 
     readings = ", ".join(f"{name} {kib[0]} {max(kib)}" for name, kib in memory.items())
     print(f"\nRounds per worker {counts}; resident KiB warmed up and max: {readings}")
+    # What the engine ran at, read back from it (the Soak workflow's summary shows this line).
+    channels = sum(scope.channel(n).enabled for n in range(1, len(SIGNALS) + 1))
+    rate, points = scope.acquisition.sample_rate, scope.acquisition.record_length
+    print(f"Acquisition: {channels} channels, {points} points at {rate / 1e6:g} MS/s")
     assert min(counts) > 0, counts
     for name, kib in memory.items():
         assert max(kib) - kib[0] < MEMORY_GROWTH_KIB, (name, kib)
