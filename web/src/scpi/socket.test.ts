@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { block, bytes, texts } from "../test/bytes";
-import { FakeWebSocket } from "../test/fakeWebSocket";
+import { FakeWebSocket, NO_ERROR, openFake } from "../test/fakeWebSocket";
 import { ConnectionError, ProtocolError, ReplyTimeoutError, ScpiError } from "./errors";
 import { MAX_REPLY_BYTES, ScpiSocket, type ScpiSocketOptions } from "./socket";
 
 const URL = "ws://127.0.0.1:5026";
-const NO_ERROR = '0,"No error"';
 const TIMEOUT_MS = 1000;
 
 /** The fake WebSocket the last `ScpiSocket.open` created. */
@@ -24,9 +23,9 @@ function options(overrides: ScpiSocketOptions = {}): ScpiSocketOptions {
 
 /** An open ScpiSocket over a fresh fake. */
 async function connected(): Promise<ScpiSocket> {
-  const opening = ScpiSocket.open(URL, options());
-  fake.open();
-  return opening;
+  const { socket, engine } = await openFake(options());
+  fake = engine;
+  return socket;
 }
 
 /** Settles `promise` into a value or an error, so a test can assert on a rejection later. */

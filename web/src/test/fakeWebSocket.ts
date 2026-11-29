@@ -1,6 +1,9 @@
-import type { WebSocketLike } from "../scpi/socket";
+import { ScpiSocket, type ScpiSocketOptions, type WebSocketLike } from "../scpi/socket";
 
 type Listener = (event: never) => void;
+
+/** What `SYST:ERR?` replies once the error queue is empty. */
+export const NO_ERROR = '0,"No error"';
 
 /** A WebSocket the test drives by hand: it records what the client sends and plays the engine. */
 export class FakeWebSocket implements WebSocketLike {
@@ -9,6 +12,8 @@ export class FakeWebSocket implements WebSocketLike {
   readonly sent: string[] = [];
   /** The code and reason the client closed with, once it has. */
   closedWith: { code?: number | undefined; reason?: string | undefined } | null = null;
+  /** Called in a microtask after each line is sent, to answer it as the engine would. */
+  respond: ((line: string) => void) | null = null;
   readonly #listeners = new Map<string, Listener[]>();
 
   constructor(readonly url: string) {}
@@ -20,6 +25,9 @@ export class FakeWebSocket implements WebSocketLike {
   send(data: string): void {
     if (this.closedWith !== null) throw new Error("send() on a closed FakeWebSocket");
     this.sent.push(data);
+    queueMicrotask(() => {
+      if (this.closedWith === null) this.respond?.(data);
+    });
   }
 
   close(code?: number, reason?: string): void {
@@ -47,7 +55,27 @@ export class FakeWebSocket implements WebSocketLike {
   }
 
   #emit(type: string, event: object): void {
-    for (const listener of this.#listeners.get(type) ?? [])
+    for (const listener of this.#listeners.get(type) ?? []) {
       (listener as (e: object) => void)(event);
+    }
   }
+}
+
+/** An open ScpiSocket, and the FakeWebSocket under it that plays the engine. */
+export async function openFake(
+  options: ScpiSocketOptions = {},
+): Promise<{ socket: ScpiSocket; engine: FakeWebSocket }> {
+  const engines: FakeWebSocket[] = [];
+  const opening = ScpiSocket.open("ws://127.0.0.1:5026", {
+    ...options,
+    createSocket: (url) => {
+      const engine = new FakeWebSocket(url);
+      engines.push(engine);
+      return engine;
+    },
+  });
+  const [engine] = engines;
+  if (engine === undefined) throw new Error("ScpiSocket.open made no WebSocket");
+  engine.open();
+  return { socket: await opening, engine };
 }
