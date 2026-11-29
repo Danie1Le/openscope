@@ -325,7 +325,7 @@ TEST_P(ClosingHandshakeTest, EndsTheSessionOfAClientThatNeverClosesTcp) {
 
   EXPECT_TRUE(session_closes(instrument, session_of(server->first_logged("connect")),
                              std::chrono::seconds(5)));
-  EXPECT_TRUE(server->first_logged("disconnect").is_object());
+  EXPECT_EQ(server->first_logged("disconnect")["reason"], "closing handshake timed out");
   EXPECT_THAT(server->events_logged_while_socket_open(), testing::IsEmpty());
   EXPECT_TRUE(client.socket().closed_by_server());
 }

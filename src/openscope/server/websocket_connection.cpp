@@ -132,7 +132,10 @@ void WebSocketConnection::read() {
       self->close("closed by client");
     } else if (error == websocket::error::message_too_big) {  // Closed with 1009 already.
       self->close(std::format("message longer than {} bytes", kKeptLineLength));
-    } else if (error == boost::beast::error::timeout) {
+    } else if (error == boost::beast::error::timeout ||
+               (error == asio::error::bad_descriptor && !self->stream_.is_open())) {
+      // kClosingTimeout passed: Beast closed the socket under its teardown, and the read ends
+      // with that error, not the one that started the close (which Beast does not keep).
       self->close("closing handshake timed out");
     } else if (error) {
       self->close(error.message());
