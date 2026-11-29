@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { CHANNEL_COLORS, drawScreen, voltsToY, type Painter } from "./draw";
-import type { Preamble, Trace } from "./frame";
+import type { ChannelNumber, Preamble, Waveform } from "./frame";
 
 const PREAMBLE: Preamble = {
   sampleRate: 1e6,
-  points: 4,
+  recordLength: 4,
   scale: 0.5,
   offset: 1,
   timeZero: 2,
@@ -44,10 +44,10 @@ class RecordingPainter implements Painter {
   }
 }
 
-function trace(channel: 1 | 2 | 3 | 4, samples: number[]): Trace {
+function waveform(channel: ChannelNumber, samples: number[]): Waveform {
   return {
     channel,
-    preamble: { ...PREAMBLE, points: samples.length },
+    preamble: { ...PREAMBLE, recordLength: samples.length },
     samples: Float32Array.from(samples),
   };
 }
@@ -74,7 +74,7 @@ describe("drawScreen", () => {
   it("strokes each trace in its channel's colour, one min-max segment per pixel column", () => {
     const painter = new RecordingPainter();
     // 0.5 V/div around 1 V on 80 pixels: 20 pixels per volt, 3 V at the top, -1 V at the bottom.
-    drawScreen(painter, 2, 80, [trace(1, [3, -1, 1, 2]), trace(3, [1, 1])]);
+    drawScreen(painter, 2, 80, [waveform(1, [3, -1, 1, 2]), waveform(3, [1, 1])]);
     const [first, second] = painter.strokes.slice(-2);
     expect(first).toEqual({
       style: CHANNEL_COLORS[1],
@@ -90,7 +90,7 @@ describe("drawScreen", () => {
 
   it("draws nothing for a trace on a canvas with no width", () => {
     const painter = new RecordingPainter();
-    drawScreen(painter, 0, 80, [trace(2, [1, 2])]);
+    drawScreen(painter, 0, 80, [waveform(2, [1, 2])]);
     expect(painter.strokes.filter((stroke) => stroke.style === CHANNEL_COLORS[2])).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@
 import { ProtocolError } from "../scpi/errors";
 import { text } from "../scpi/reply";
 import type { ScpiSocket } from "../scpi/socket";
-import { parseClock } from "../scope/frame";
+import { parseClock, READ_CLOCK } from "../scope/frame";
 
 /** One `SYST:CLOC?` round trip. Times are milliseconds since the Unix epoch. */
 export interface ClockSample {
@@ -17,6 +17,7 @@ export interface ClockSample {
   readonly engineTime: number;
 }
 
+/** What the handshake found: how far the engine's clock is from the browser's, and how surely. */
 export interface ClockOffset {
   /** Engine clock minus browser clock, in milliseconds. */
   readonly offset: number;
@@ -47,8 +48,8 @@ export function clockOffset(samples: readonly ClockSample[]): ClockOffset {
 export async function measureClockOffset(socket: ScpiSocket, count: number): Promise<ClockOffset> {
   const samples: ClockSample[] = [];
   for (let sample = 0; sample < count; sample += 1) {
-    const { reply, sentAt, receivedAt } = await socket.run("SYST:CLOC?");
-    if (reply === null) throw new ProtocolError("SYST:CLOC? sent no reply");
+    const { reply, sentAt, receivedAt } = await socket.run(READ_CLOCK);
+    if (reply === null) throw new ProtocolError(`${READ_CLOCK} sent no reply`);
     samples.push({ sentAt, receivedAt, engineTime: parseClock(text(reply)) });
   }
   return clockOffset(samples);

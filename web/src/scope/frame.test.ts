@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { block, bytes, float32Bytes } from "../test/bytes";
+import { block, bytes, float32Bytes, PREAMBLE } from "../test/bytes";
 import { ProtocolError } from "../scpi/errors";
 import { frameLine, parseClock, parseFrame, parsePreamble, readChannelStates } from "./frame";
-
-const PREAMBLE = "1E+06,4,1,0,2,0";
 
 describe("parsePreamble", () => {
   it("reads the six fields of WAV:PRE?", () => {
     expect(parsePreamble("1E+06,10000,0.5,-1.25,5000,1")).toEqual({
       sampleRate: 1e6,
-      points: 10000,
+      recordLength: 10000,
       scale: 0.5,
       offset: -1.25,
       timeZero: 5000,
@@ -32,7 +30,7 @@ describe("parsePreamble", () => {
     ["a field that is not a number", "1E+06,abc,1,0,5000,0"],
     ["an empty field", "1E+06,,1,0,5000,0"],
     ["a fractional point count", "1E+06,10.5,1,0,5000,0"],
-    ["no points", "1E+06,0,1,0,0,0"],
+    ["a record length of 0", "1E+06,0,1,0,0,0"],
     ["a negative time-zero sample", "1E+06,10,1,0,-1,0"],
     ["a time-zero sample past the record", "1E+06,10,1,0,10,0"],
     ["a zero scale", "1E+06,10,0,0,5,0"],
@@ -82,31 +80,31 @@ describe("parseFrame", () => {
     block(float32Bytes([3, 2, 1, 0])),
   );
 
-  it("reads the stamp, the channel states and each channel's trace", () => {
+  it("reads the stamp, the channel states and each channel's waveform", () => {
     const frame = parseFrame(reply, [1, 3]);
     expect(frame.engineTime).toBe(1764400000000);
     expect(frame.enabled).toEqual([true, false, true, false]);
-    expect(frame.traces.map((trace) => trace.channel)).toEqual([1, 3]);
-    expect(Array.from(frame.traces[0]?.samples ?? [])).toEqual([0.5, -0.5, 1, -1]);
-    expect(frame.traces[1]?.preamble).toMatchObject({ scale: 2, offset: 1, untriggered: true });
+    expect(frame.waveforms.map((waveform) => waveform.channel)).toEqual([1, 3]);
+    expect(Array.from(frame.waveforms[0]?.samples ?? [])).toEqual([0.5, -0.5, 1, -1]);
+    expect(frame.waveforms[1]?.preamble).toMatchObject({ scale: 2, offset: 1, untriggered: true });
   });
 
   it("reads a frame of no channels", () => {
     const frame = parseFrame(bytes("1764400000000000;0;0;0;0"), []);
-    expect(frame.traces).toEqual([]);
+    expect(frame.waveforms).toEqual([]);
     expect(frame.enabled).toEqual([false, false, false, false]);
   });
 
-  it("rejects data whose length differs from the preamble's points", () => {
+  it("rejects data whose length differs from the record length", () => {
     const short = bytes("1;1;0;0;0;", PREAMBLE, ";", block(float32Bytes([1, 2, 3])));
-    expect(() => parseFrame(short, [1])).toThrow(/3 samples.*4 points/);
+    expect(() => parseFrame(short, [1])).toThrow(/3 samples.*record length is 4/);
   });
 
   it.each([
-    ["a missing trace", bytes("1;1;0;0;0;", PREAMBLE)],
-    ["a field where a trace belongs", bytes("1;0;0;0;0;1")],
+    ["a missing waveform", bytes("1;1;0;0;0;", PREAMBLE)],
+    ["a field where a waveform belongs", bytes("1;0;0;0;0;1")],
     [
-      "a field after the last trace",
+      "a field after the last waveform",
       bytes("1;1;0;0;0;", PREAMBLE, ";", block(float32Bytes([1, 2, 3, 4])), ";1"),
     ],
     ["a channel state that is not 0 or 1", bytes("1;1;0;0;ON")],

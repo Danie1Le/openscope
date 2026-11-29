@@ -1,5 +1,6 @@
 /** Rolling statistics of the display's frame rate and end-to-end delay (#91). */
 
+/** The distribution of a measurement's newest values, in its own unit. */
 export interface Summary {
   readonly p50: number;
   readonly p95: number;
@@ -12,6 +13,7 @@ export class RollingStats {
 
   constructor(readonly capacity: number) {}
 
+  /** Adds `value`, forgetting the oldest once `capacity` values are kept. */
   add(value: number): void {
     this.#values.push(value);
     if (this.#values.length > this.capacity) this.#values.shift();
@@ -26,8 +28,8 @@ export class RollingStats {
   }
 }
 
-/** The span the frame rate is measured over, in milliseconds. */
-const WINDOW_MS = 1000;
+/** The span of time the frame rate is measured over, in milliseconds. */
+const RATE_SPAN_MS = 1000;
 
 /** Frames drawn per second, from the `requestAnimationFrame` timestamps of the frames drawn. */
 export class FrameRate {
@@ -49,6 +51,6 @@ export class FrameRate {
   }
 
   #forget(now: number): void {
-    this.#times = this.#times.filter((time) => time > now - WINDOW_MS);
+    this.#times = this.#times.filter((time) => time > now - RATE_SPAN_MS);
   }
 }
