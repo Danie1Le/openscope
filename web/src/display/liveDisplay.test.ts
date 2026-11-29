@@ -168,6 +168,21 @@ describe("LiveDisplay.connect", () => {
     expect(live.metrics().framesPerSecond).toBeCloseTo(1000 / 16, 6);
   });
 
+  it("forgets the old engine's channel states on connecting, so its first line reads none", async () => {
+    const live = await connected();
+    engine.enabled = [true, true, true, true];
+    await vi.advanceTimersByTimeAsync(3 * REPLY_MS);
+    expect(live.state.enabled).toEqual([true, true, true, true]);
+    const reconnecting = live.connect(URL);
+    expect(live.state.enabled).toEqual([false, false, false, false]);
+    await vi.advanceTimersByTimeAsync(4 * REPLY_MS);
+    await reconnecting;
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    const frameLines = engine.lines.filter((line) => line.startsWith("SYST:CLOC?;"));
+    expect(frameLines[0]).not.toContain("SOUR");
+    expect(live.metrics().errorFrames).toBe(0);
+  });
+
   it("closes the previous connection when it connects again", async () => {
     const live = await connected();
     const first = engine;

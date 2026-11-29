@@ -136,7 +136,8 @@ export class LiveDisplay {
     this.#errorFrames = 0;
     this.#frameRate = new FrameRate();
     this.#delays = new RollingStats(DELAYS_KEPT);
-    this.#update({ connection: "connecting", message: null, frameError: null });
+    // The channel states belong to the old engine: the first frame line reads this one's.
+    this.#update({ ...NOT_CONNECTED, connection: "connecting" });
     let socket: ScpiSocket | null = null;
     try {
       socket = await this.#open(url);
