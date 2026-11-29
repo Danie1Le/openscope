@@ -116,6 +116,22 @@ describe("ScpiSocket.run", () => {
     expect((await running).reply).toBeNull();
   });
 
+  it("query() resolves with the reply of a line that replies", async () => {
+    const socket = await connected();
+    const querying = socket.query("*IDN?");
+    fake.receive(bytes("OpenScope"));
+    fake.receive(bytes(NO_ERROR));
+    expect(texts([(await querying).reply])).toEqual(["OpenScope"]);
+  });
+
+  it("query() rejects a line that replies nothing, and stays open", async () => {
+    const socket = await connected();
+    const querying = socket.query("RUN");
+    fake.receive(bytes(NO_ERROR));
+    await expect(querying).rejects.toThrow(ProtocolError);
+    expect(socket.closed).toBe(false);
+  });
+
   it("passes a block with ;, quotes and an error-entry look-alike through whole", async () => {
     const socket = await connected();
     const running = socket.run("WAV:DATA?");

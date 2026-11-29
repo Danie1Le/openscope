@@ -45,9 +45,16 @@ export class ScpiError extends Error {
 }
 
 const ERROR_ENTRY = /^([+-]?[0-9]+),"((?:[^"]|"")*)"$/;
+/**
+ * The longest entry read as one: SCPI-99 caps an error message at 255 characters, so this leaves
+ * room for the code and quotes doubled inside. It spares decoding a megabyte waveform reply,
+ * which the client tests every reply against, to find it is not an entry.
+ */
+const MAX_ENTRY_BYTES = 1024;
 
 /** The error-queue entry `field` holds, or null when it is not one. */
 export function parseErrorEntry(field: Uint8Array): ErrorEntry | null {
+  if (field.length > MAX_ENTRY_BYTES) return null;
   const match = ERROR_ENTRY.exec(new TextDecoder().decode(field));
   if (match === null) return null;
   const [, code = "", message = ""] = match;

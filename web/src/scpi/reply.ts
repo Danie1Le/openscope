@@ -59,13 +59,13 @@ export function float32Values(data: Uint8Array): Float32Array {
   if (data.length % 4 !== 0) {
     throw new ProtocolError(`a float32 block of ${String(data.length)} bytes, not a multiple of 4`);
   }
-  const values = new Float32Array(data.length / 4);
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  for (let index = 0; index < values.length; index += 1) {
-    values[index] = view.getFloat32(index * 4, true);
-  }
-  return values;
+  // One copy (the data need not start on a 4-byte boundary) read in the host's byte order, which
+  // is little-endian on every platform browsers run on; the engine sends little-endian too.
+  if (!LITTLE_ENDIAN_HOST) throw new Error("float32 decoding needs a little-endian host");
+  return new Float32Array(data.slice().buffer);
 }
+
+const LITTLE_ENDIAN_HOST = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 /** `field` as text. Throws ProtocolError for a byte outside ASCII. */
 export function text(field: Uint8Array): string {

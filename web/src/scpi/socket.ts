@@ -174,6 +174,14 @@ export class ScpiSocket {
     return this.#closedBy !== null;
   }
 
+  /** Runs `line`, which must reply, as `run` does. Rejects with ProtocolError when it replied nothing. */
+  async query(line: string): Promise<Response & { readonly reply: Uint8Array }> {
+    const response = await this.run(line);
+    const { reply } = response;
+    if (reply === null) throw new ProtocolError(`${JSON.stringify(line)} sent no reply`);
+    return { ...response, reply };
+  }
+
   /**
    * Runs `line` and checks the error queue. Resolves with what it replied; rejects with
    * ScpiError, carrying every queued entry and any reply, when it queued errors. A line holding a

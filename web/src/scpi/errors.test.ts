@@ -25,6 +25,12 @@ describe("parseErrorEntry", () => {
   ])("rejects %s", (_, field) => {
     expect(parseErrorEntry(bytes(field))).toBeNull();
   });
+
+  it("reads an entry of up to 1024 bytes and no longer one", () => {
+    const entry = (length: number) => bytes(`-1,"${"x".repeat(length - 5)}"`);
+    expect(parseErrorEntry(entry(1024))?.message).toHaveLength(1019);
+    expect(parseErrorEntry(entry(1025))).toBeNull();
+  });
 });
 
 describe("ScpiError", () => {
