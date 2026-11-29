@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  DEFAULT_ENGINE_URL,
   type DisplayMetrics,
   type DisplayState,
   LiveDisplay,
   NOT_CONNECTED,
 } from "./display/liveDisplay";
+import { DEFAULT_ENGINE_URL } from "./scpi/socket";
 import { CHANNEL_COLORS, drawScreen } from "./scope/draw";
-import { CHANNELS, type Trace } from "./scope/frame";
+import { CHANNELS, type Waveform } from "./scope/frame";
 
 declare global {
   interface Window {
@@ -34,10 +34,10 @@ export function App() {
 
   useEffect(() => {
     const display = new LiveDisplay({
-      draw: (traces: readonly Trace[]) => {
+      draw: (waveforms: readonly Waveform[]) => {
         const element = canvas.current;
         const context = element?.getContext("2d");
-        if (element && context) drawScreen(context, element.width, element.height, traces);
+        if (element && context) drawScreen(context, element.width, element.height, waveforms);
       },
     });
     live.current = display;

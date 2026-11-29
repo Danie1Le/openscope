@@ -6,7 +6,7 @@
 import { type ClockOffset, endToEndDelay, measureClockOffset } from "../metrics/clock";
 import { FrameRate, RollingStats, type Summary } from "../metrics/metrics";
 import { ProtocolError, ScpiError } from "../scpi/errors";
-import { ScpiSocket } from "../scpi/socket";
+import { DEFAULT_ENGINE_URL, ScpiSocket, wallClock } from "../scpi/socket";
 import {
   CHANNELS,
   type ChannelNumber,
@@ -14,16 +14,17 @@ import {
   frameLine,
   parseFrame,
   readChannelStates,
-  type Trace,
+  type Waveform,
 } from "../scope/frame";
 
-/** The engine the display connects to unless told otherwise (`--ws-port 5026`). */
-export const DEFAULT_ENGINE_URL = "ws://127.0.0.1:5026";
 /** End-to-end delays kept for the percentiles: about 15 s at 60 frames per second. */
 const DELAYS_KEPT = 1000;
 
+/** What the page shows about the connection and the channels; it changes with each event. */
 export interface DisplayState {
+  /** "connecting" covers opening the WebSocket and the clock handshake. */
   readonly connection: "connecting" | "connected" | "disconnected";
+  /** The engine's address, as last passed to `connect`. */
   readonly url: string;
   /** Why the display disconnected, or the error the last command queued. */
   readonly message: string | null;
@@ -46,6 +47,7 @@ export const NOT_CONNECTED: DisplayState = {
 export interface DisplayMetrics {
   /** Frames drawn since connecting. */
   readonly frames: number;
+  /** Display frames drawn per second over the last second. */
   readonly framesPerSecond: number;
   /** End-to-end delay over the newest frames: engine stamp to the end of the draw calls. */
   readonly delayMs: Summary | null;
@@ -57,9 +59,10 @@ export interface DisplayMetrics {
   readonly roundTripMs: number | null;
 }
 
+/** What a LiveDisplay draws with; the rest are test seams with browser defaults. */
 export interface LiveDisplayOptions {
-  /** Draws one frame's traces. */
-  readonly draw: (traces: readonly Trace[]) => void;
+  /** Draws one frame's waveforms. */
+  readonly draw: (waveforms: readonly Waveform[]) => void;
   /** Connects to the engine; ScpiSocket.open by default. */
   readonly open?: (url: string) => Promise<ScpiSocket>;
   /** Runs a callback before the next repaint, with its timestamp; requestAnimationFrame. */
@@ -72,20 +75,24 @@ export interface LiveDisplayOptions {
   readonly retryDelayMs?: number;
 }
 
+/**
+ * One connection at a time to the engine, as its own Session: reads display frames, draws them
+ * and measures frame rate and end-to-end delay. Every control is a SCPI line (ADR 0001).
+ */
 export class LiveDisplay {
   /** Called after every change of `state`. */
   onChange: ((state: DisplayState) => void) | null = null;
 
   #state = NOT_CONNECTED;
-  readonly #draw: (traces: readonly Trace[]) => void;
+  readonly #draw: (waveforms: readonly Waveform[]) => void;
   readonly #open: (url: string) => Promise<ScpiSocket>;
   readonly #animationFrame: (callback: (time: number) => void) => void;
   readonly #now: () => number;
   readonly #handshakeSamples: number;
   readonly #retryDelayMs: number;
 
-  /** Counts connections, so the loops and callbacks of an older one stop. */
-  #session = 0;
+  /** Goes up with each connect and disconnect, so the loops and callbacks of an older one stop. */
+  #generation = 0;
   #socket: ScpiSocket | null = null;
   #clock: ClockOffset | null = null;
   /** The newest frame read and not yet drawn. */
@@ -101,15 +108,17 @@ export class LiveDisplay {
     this.#open = options.open ?? ((url) => ScpiSocket.open(url));
     this.#animationFrame =
       options.animationFrame ?? ((callback) => requestAnimationFrame(callback));
-    this.#now = options.now ?? (() => performance.timeOrigin + performance.now());
+    this.#now = options.now ?? wallClock;
     this.#handshakeSamples = options.handshakeSamples ?? 16;
     this.#retryDelayMs = options.retryDelayMs ?? 100;
   }
 
+  /** The connection and channel states now. */
   get state(): DisplayState {
     return this.#state;
   }
 
+  /** The measurements now; they stay readable after a disconnect until the next connect. */
   metrics(): DisplayMetrics {
     return {
       frames: this.#frames,
@@ -124,7 +133,7 @@ export class LiveDisplay {
   /** Connects to the engine at `url`, closing any connection first; resolves once settled. */
   async connect(url: string): Promise<void> {
     this.#close();
-    const session = this.#session;
+    const generation = this.#generation;
     this.#clock = null;
     this.#frames = 0;
     this.#errorFrames = 0;
@@ -133,7 +142,7 @@ export class LiveDisplay {
     try {
       socket = await this.#open(url);
       const clock = await measureClockOffset(socket, this.#handshakeSamples);
-      if (session !== this.#session) {
+      if (generation !== this.#generation) {
         socket.close();
         return;
       }
@@ -141,15 +150,15 @@ export class LiveDisplay {
       this.#clock = clock;
     } catch (error) {
       socket?.close();
-      if (session === this.#session) this.#end(session, error);
+      if (generation === this.#generation) this.#end(generation, error);
       return;
     }
     socket.onClose = (reason) => {
-      this.#end(session, reason);
+      this.#end(generation, reason);
     };
     this.#update({ connection: "connected" });
-    this.#animate(session);
-    void this.#read(socket, session);
+    this.#animate(generation);
+    void this.#read(socket, generation);
   }
 
   /** Closes the connection, if any. */
@@ -158,18 +167,22 @@ export class LiveDisplay {
     this.#update({ connection: "disconnected", message: null });
   }
 
+  /** Enters the Running run state. */
   run(): Promise<void> {
     return this.command("RUN");
   }
 
+  /** Enters the Stopped run state; frames keep showing the latest capture. */
   stop(): Promise<void> {
     return this.command("STOP");
   }
 
+  /** Arms a Single: one capture, then Stopped. */
   single(): Promise<void> {
     return this.command("SING");
   }
 
+  /** Enables or disables `channel`; the next frames report and read it. */
   setChannel(channel: ChannelNumber, on: boolean): Promise<void> {
     return this.command(`CHAN${String(channel)}:DISP ${on ? "ON" : "OFF"}`);
   }
@@ -187,20 +200,20 @@ export class LiveDisplay {
   }
 
   /** Reads frames one line at a time, keeping the newest for the next animation frame. */
-  async #read(socket: ScpiSocket, session: number): Promise<void> {
-    while (session === this.#session) {
+  async #read(socket: ScpiSocket, generation: number): Promise<void> {
+    while (generation === this.#generation) {
       const channels = CHANNELS.filter((channel) => this.#state.enabled[channel - 1]);
       try {
         const { reply } = await socket.run(frameLine(channels));
         if (reply === null) throw new ProtocolError("a frame line sent no reply");
         const frame = parseFrame(reply, channels);
-        if (session !== this.#session) return;
+        if (generation !== this.#generation) return;
         this.#pending = frame;
         this.#update({ enabled: frame.enabled, frameError: null });
       } catch (error) {
-        if (session !== this.#session) return;
+        if (generation !== this.#generation) return;
         if (!(error instanceof ScpiError)) {
-          this.#end(session, error);
+          this.#end(generation, error);
           return;
         }
         this.#errorFrames += 1;
@@ -212,25 +225,25 @@ export class LiveDisplay {
   }
 
   /** Draws the newest frame, if a new one came, on each animation frame. */
-  #animate(session: number): void {
+  #animate(generation: number): void {
     this.#animationFrame((time) => {
-      if (session !== this.#session) return;
+      if (generation !== this.#generation) return;
       const frame = this.#pending;
       if (frame !== null && this.#clock !== null) {
         this.#pending = null;
-        this.#draw(frame.traces);
+        this.#draw(frame.waveforms);
         this.#delays.add(endToEndDelay(frame.engineTime, this.#now(), this.#clock.offset));
         this.#frames += 1;
         this.#frameRate.frameAt(time);
       }
       this.#framesPerSecond = this.#frameRate.perSecond(time);
-      this.#animate(session);
+      this.#animate(generation);
     });
   }
 
-  /** Ends connection `session` for `reason`, unless a newer one has started. */
-  #end(session: number, reason: unknown): void {
-    if (session !== this.#session) return;
+  /** Ends connection `generation` for `reason`, unless a newer one has started. */
+  #end(generation: number, reason: unknown): void {
+    if (generation !== this.#generation) return;
     this.#close();
     const message = reason instanceof Error ? reason.message : String(reason);
     this.#update({ connection: "disconnected", message });
@@ -238,7 +251,7 @@ export class LiveDisplay {
 
   /** Stops the current connection's loops and closes its socket; the metrics stay readable. */
   #close(): void {
-    this.#session += 1;
+    this.#generation += 1;
     this.#socket?.close();
     this.#socket = null;
     this.#pending = null;

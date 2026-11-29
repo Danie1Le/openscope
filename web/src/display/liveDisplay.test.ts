@@ -1,17 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionError } from "../scpi/errors";
-import type { ScpiSocket } from "../scpi/socket";
-import type { Trace } from "../scope/frame";
-import { block, bytes, float32Bytes } from "../test/bytes";
+import { DEFAULT_ENGINE_URL as URL, type ScpiSocket } from "../scpi/socket";
+import type { Waveform } from "../scope/frame";
+import { block, bytes, float32Bytes, PREAMBLE } from "../test/bytes";
 import { type FakeWebSocket, NO_ERROR, openFake } from "../test/fakeWebSocket";
 import { LiveDisplay } from "./liveDisplay";
 
-const URL = "ws://127.0.0.1:5026";
 /** The engine's clock runs this far ahead of the browser's. */
 const ENGINE_AHEAD_MS = 5000;
 /** Each reply takes this long to arrive. */
 const REPLY_MS = 1;
-const PREAMBLE = "1E+06,4,1,0,2,0";
 
 /**
  * A scripted engine behind a FakeWebSocket: answers each line after REPLY_MS with what `answer`
@@ -51,10 +49,10 @@ class Engine {
         if (this.repliesBeforeErrors) this.socket.receive(bytes(`${stamp};${states}`));
         return;
       }
-      const traces = [...line.matchAll(/SOUR CHAN\d/g)].map(() =>
+      const waveforms = [...line.matchAll(/SOUR CHAN\d/g)].map(() =>
         bytes(";", PREAMBLE, ";", block(float32Bytes([1, -1, 0.5, 0]))),
       );
-      this.socket.receive(bytes(`${stamp};${states}`, ...traces));
+      this.socket.receive(bytes(`${stamp};${states}`, ...waveforms));
     } else if (line === "BAD") {
       this.#queue.push('-113,"Undefined header"');
     } else if (line === "GARBLED") {
@@ -72,7 +70,7 @@ let engine: Engine;
 /** Every engine connected to in the test, oldest first. */
 let engines: Engine[];
 let animationFrames: ((time: number) => void)[];
-let drawn: (readonly Trace[])[];
+let drawn: (readonly Waveform[])[];
 
 /** Runs the pending animation frames, as the browser does before a repaint. */
 function animate(): void {
@@ -88,7 +86,7 @@ function display(overrides: { open?: (url: string) => Promise<ScpiSocket> } = {}
       engines.push(engine);
       return socket;
     },
-    draw: (traces) => drawn.push(traces),
+    draw: (waveforms) => drawn.push(waveforms),
     animationFrame: (callback) => animationFrames.push(callback),
     now,
     handshakeSamples: 4,
