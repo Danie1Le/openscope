@@ -11,8 +11,10 @@
 #include <vector>
 
 #include "openscope/instrument.hpp"
+#include "openscope/server/connection.hpp"
 #include "openscope/server/json_log.hpp"
 #include "openscope/server/server_options.hpp"
+#include "openscope/server/session_link.hpp"
 
 namespace openscope {
 
@@ -56,7 +58,7 @@ class ScpiServer {
   /// connection closes. The idle timeout is off while a line is held, so this is what frees the
   /// slot of a client whose host vanished while it waited on `*OPC?` (spec #1, stories 35 and 83),
   /// unless it had sent a chunk's worth (4 KB) behind the held line: then no read is pending, and
-  /// the connection closes when the line ends (see Connection::read).
+  /// the connection closes when the line ends (see TcpConnection::read).
   static constexpr std::chrono::seconds kKeepAliveIdle{30};
   /// See kKeepAliveIdle.
   static constexpr std::chrono::seconds kKeepAliveInterval{5};
@@ -76,7 +78,7 @@ class ScpiServer {
   /// server's threads, has stopped.
   ~ScpiServer();
 
-  // Connections keep a pointer to the server.
+  // Its accept handlers refer to it.
   ScpiServer(const ScpiServer&) = delete;
   ScpiServer& operator=(const ScpiServer&) = delete;
   ScpiServer(ScpiServer&&) = delete;
@@ -86,8 +88,6 @@ class ScpiServer {
   [[nodiscard]] std::uint16_t port() const { return port_; }
 
  private:
-  class Connection;
-
   /// How long accepting pauses after it fails.
   static constexpr std::chrono::milliseconds kAcceptRetryDelay{100};
 
@@ -96,14 +96,13 @@ class ScpiServer {
   /// Serves `socket`, or closes it when kMaxClients connections are open already.
   void admit(boost::asio::ip::tcp::socket socket);
 
-  Instrument* instrument_;
-  JsonLog* log_;
-  std::chrono::milliseconds idle_timeout_;
   boost::asio::ip::tcp::acceptor acceptor_;
   boost::asio::steady_timer accept_retry_;
   std::uint16_t port_;
   /// Where lines run.
   boost::asio::thread_pool execution_;
+  /// What every connection is given: the Instrument, execution_, the log, the idle timeout.
+  ConnectionContext context_;
   /// The connections accepted; closed ones are pruned when the next one arrives.
   std::vector<std::weak_ptr<Connection>> connections_;
 };
