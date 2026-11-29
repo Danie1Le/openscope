@@ -56,26 +56,34 @@ describe("FrameRate", () => {
     expect(rate.perSecond(3000)).toBeCloseTo(50, 6);
   });
 
-  it("falls to 0 after a pause longer than the window", () => {
-    const rate = new FrameRate();
-    rate.frameAt(0);
-    rate.frameAt(16);
-    rate.frameAt(5000);
-    expect(rate.perSecond(5000)).toBe(0);
-  });
-
   it("leaves out a frame exactly a second old", () => {
     const rate = new FrameRate();
-    rate.frameAt(0);
-    rate.frameAt(500);
-    expect(rate.perSecond(999)).toBe(2);
-    expect(rate.perSecond(1000)).toBe(0);
+    for (const time of [0, 800, 1000]) rate.frameAt(time);
+    expect(rate.perSecond(1000)).toBe(5);
   });
 
-  it("falls to 0 once no frame has been drawn for a second", () => {
+  it.each([
+    [1000, 1],
+    [2000, 0.5],
+    [1250, 0.8],
+  ])("reads frames %i ms apart, one or none a second, as %d per second", (interval, expected) => {
     const rate = new FrameRate();
-    for (let time = 0; time <= 500; time += 16) rate.frameAt(time);
-    expect(rate.perSecond(1400)).toBeGreaterThan(0);
-    expect(rate.perSecond(1500)).toBe(0);
+    for (let frame = 0; frame < 5; frame += 1) rate.frameAt(frame * interval);
+    const last = 4 * interval;
+    expect(rate.perSecond(last)).toBeCloseTo(expected, 6);
+    expect(rate.perSecond(last + interval / 2)).toBeCloseTo(expected, 6);
+  });
+
+  it("reads a pause between two bursts as the rate of the pause, until it stalls", () => {
+    const rate = new FrameRate();
+    for (const time of [0, 16, 3016]) rate.frameAt(time);
+    expect(rate.perSecond(3016)).toBeCloseTo(1000 / 3000, 6);
+  });
+
+  it("falls to 0 once no frame has been drawn for 5 s", () => {
+    const rate = new FrameRate();
+    for (const time of [0, 16, 32]) rate.frameAt(time);
+    expect(rate.perSecond(5031)).toBeGreaterThan(0);
+    expect(rate.perSecond(5032)).toBe(0);
   });
 });

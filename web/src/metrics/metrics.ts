@@ -30,9 +30,12 @@ export class RollingStats {
 
 /** The span of time the frame rate is measured over, in milliseconds. */
 const RATE_SPAN_MS = 1000;
+/** With no frame for this long, in milliseconds, the display has stalled: 0 frames per second. */
+const STALL_MS = 5000;
 
 /** Frames drawn per second, from the `requestAnimationFrame` timestamps of the frames drawn. */
 export class FrameRate {
+  /** The frames of the last second, and always the newest two. */
   #times: number[] = [];
 
   /** Records a frame drawn in the animation frame stamped `time` (milliseconds). */
@@ -41,16 +44,22 @@ export class FrameRate {
     this.#forget(time);
   }
 
-  /** Frames per second over the frames drawn in the second before `now`; 0 under two frames. */
+  /**
+   * Frames per second at `now`: over the frames of the last second when it holds two or more,
+   * otherwise from the interval between the newest two (at 1 frame per second or slower). 0
+   * before two frames, or once none has come for STALL_MS.
+   */
   perSecond(now: number): number {
     this.#forget(now);
     const first = this.#times[0];
-    const last = this.#times.at(-1);
-    if (first === undefined || last === undefined || last === first) return 0;
-    return ((this.#times.length - 1) * 1000) / (last - first);
+    const newest = this.#times.at(-1);
+    if (first === undefined || newest === undefined || first === newest) return 0;
+    if (now - newest >= STALL_MS) return 0;
+    return ((this.#times.length - 1) * 1000) / (newest - first);
   }
 
   #forget(now: number): void {
-    this.#times = this.#times.filter((time) => time > now - RATE_SPAN_MS);
+    const recent = this.#times.filter((time) => time > now - RATE_SPAN_MS);
+    this.#times = recent.length >= 2 ? recent : this.#times.slice(-2);
   }
 }
