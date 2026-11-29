@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -169,29 +170,82 @@ INSTANTIATE_TEST_SUITE_P(
         std::pair{std::vector<std::string_view>{"--ws-origin", "http://localhost:5173"},
                   "--ws-origin needs --ws-port"}));
 
-/// What `--ws-origin` says about an origin it refuses.
-std::string bad_origin(std::string_view origin) {
-  return "--ws-origin takes an origin such as http://localhost:5173 (lower case, no path), not '" +
-         std::string(origin) + "'";
-}
+/// Why `--ws-origin` refuses an origin, as its message says it.
+constexpr std::string_view kNotHttp = "it starts with http:// or https://";
+constexpr std::string_view kNotAHost =
+    "a host is a lower-case name, an IPv4 address or an IPv6 address in brackets";
+constexpr std::string_view kNotAnIpv4Host = "an IPv4 host is four numbers from 0 to 255";
+constexpr std::string_view kNotAnIpv6Host = "an IPv6 host is an address in brackets";
+constexpr std::string_view kAfterTheHost = "only :port may follow the host, with no path";
+constexpr std::string_view kNotAPort = "a port is a whole number from 1 to 65535";
 
-// An origin the server could never match is refused at start, not silently never matched.
-class BadOriginTest : public testing::TestWithParam<std::string_view> {};
+/// An origin `--ws-origin` refuses and the problem its message names.
+struct BadOrigin {
+  std::string_view origin;
+  std::string_view problem;
+};
 
-TEST_P(BadOriginTest, IsRejectedWithAMessageNamingTheOption) {
-  const std::string_view origin = GetParam();
+// An origin the server could never match, because a browser never sends it, is refused at start
+// with the reason, not silently never matched.
+class BadOriginTest : public testing::TestWithParam<BadOrigin> {};
+
+TEST_P(BadOriginTest, IsRejectedWithAMessageNamingTheOptionAndTheProblem) {
+  const auto& [origin, problem] = GetParam();
 
   EXPECT_THAT([&] { parse({"--ws-port", "0", "--ws-origin", origin}); },
-              testing::ThrowsMessage<std::invalid_argument>(testing::StrEq(bad_origin(origin))));
+              testing::ThrowsMessage<std::invalid_argument>(testing::AllOf(
+                  testing::StartsWith("--ws-origin takes an origin as a browser sends it, such as "
+                                      "http://localhost:5173 ("),
+                  HasSubstr(problem), testing::EndsWith(std::format("), not '{}'", origin)))));
 }
 
-INSTANTIATE_TEST_SUITE_P(Origins, BadOriginTest,
-                         testing::Values("", "localhost:5173", "http://", "https://",
-                                         "http://:", "http://-x", "http://localhost:5173/",
-                                         "http://localhost:5173/app", "HTTP://localhost:5173",
-                                         "http://LOCALHOST:5173", "http://localHost:5173",
-                                         "ftp://localhost", "http:/localhost", "http://local host",
-                                         "http://localhost:5173\n", "null", "*"));
+INSTANTIATE_TEST_SUITE_P(
+    Origins, BadOriginTest,
+    testing::Values(
+        BadOrigin{"", kNotHttp}, BadOrigin{"localhost:5173", kNotHttp},
+        BadOrigin{"HTTP://localhost:5173", kNotHttp}, BadOrigin{"ftp://localhost", kNotHttp},
+        BadOrigin{"http:/localhost", kNotHttp}, BadOrigin{"null", kNotHttp},
+        BadOrigin{"*", kNotHttp}, BadOrigin{"http://", kNotAHost}, BadOrigin{"https://", kNotAHost},
+        BadOrigin{"http://:", kNotAPort}, BadOrigin{"http://:5173", kNotAHost},
+        BadOrigin{"http://LOCALHOST:5173", kNotAHost},
+        BadOrigin{"http://localHost:5173", kNotAHost}, BadOrigin{"http://local host", kNotAHost},
+        BadOrigin{"http://localhost/", kNotAHost}, BadOrigin{"http://.localhost", kNotAHost},
+        BadOrigin{"http://localhost.", kNotAHost}, BadOrigin{"http://scope..example", kNotAHost},
+        BadOrigin{"http://localhost:5173/", kAfterTheHost},
+        BadOrigin{"http://localhost:5173/app", kAfterTheHost},
+        BadOrigin{"http://a:b:c", kAfterTheHost}, BadOrigin{"http://[::1]x", kAfterTheHost},
+        BadOrigin{"http://localhost:5173\n", kNotAPort}, BadOrigin{"http://localhost:0", kNotAPort},
+        BadOrigin{"http://localhost:65536", kNotAPort},
+        BadOrigin{"http://localhost:05173", kNotAPort},
+        BadOrigin{"http://localhost:+80", kNotAPort},
+        // A browser leaves out the scheme's default port (RFC 6454, 6.2).
+        BadOrigin{"http://localhost:80", "a browser leaves out the default port 80"},
+        BadOrigin{"https://scope.example:443", "a browser leaves out the default port 443"},
+        BadOrigin{"http://1.2.3.4.5", kNotAnIpv4Host},
+        BadOrigin{"http://256.0.0.1", kNotAnIpv4Host}, BadOrigin{"http://127.1", kNotAnIpv4Host},
+        BadOrigin{"http://example.123", kNotAnIpv4Host}, BadOrigin{"http://[::1", kNotAnIpv6Host},
+        BadOrigin{"http://[]", kNotAnIpv6Host}, BadOrigin{"http://[::g]", kNotAnIpv6Host},
+        BadOrigin{"http://[::1.2.3]", kNotAnIpv6Host},
+        BadOrigin{"http://[FE80::1]", kNotAnIpv6Host}));
+
+// Origins a browser does send are taken as they are.
+class GoodOriginTest : public testing::TestWithParam<std::string_view> {};
+
+TEST_P(GoodOriginTest, IsAllowed) {
+  const std::string_view origin = GetParam();
+
+  const EngineOptions options = parse({"--ws-port", "0", "--ws-origin", origin});
+
+  EXPECT_EQ(options.websocket.value_or(ServerOptions{}).allowed_origins,
+            std::vector<std::string>{std::string(origin)});
+}
+
+INSTANTIATE_TEST_SUITE_P(Origins, GoodOriginTest,
+                         testing::Values("http://localhost:5173", "https://scope.example",
+                                         "http://127.0.0.1:8080", "http://[::1]:5173",
+                                         "https://[fe80::1]", "http://scope-1.example.org",
+                                         "http://localhost:443", "https://localhost:80",
+                                         "http://localhost:65535", "http://-x"));
 
 }  // namespace
 }  // namespace openscope

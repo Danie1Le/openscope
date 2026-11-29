@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <boost/asio/ip/address.hpp>
+#include <boost/asio/ip/address_v4.hpp>
+#include <boost/asio/ip/address_v6.hpp>
 #include <boost/system/detail/error_code.hpp>
 #include <chrono>
 #include <cstddef>
@@ -55,27 +57,83 @@ std::string parse_address(std::string_view option, std::string_view text) {
   return std::string(text);
 }
 
-/// `text` if it is an origin as a browser sends it in the `Origin` header, which the WebSocket
-/// server compares exactly: `http://` or `https://`, then the host in lower case and an optional
-/// port, with no path. Throws std::invalid_argument naming `option` otherwise, so an origin that
-/// could never match (a trailing `/`, upper case) is caught at start.
-std::string parse_origin(std::string_view option, std::string_view text) {
+/// Why `host` is not a host as a browser writes it in an origin, or empty if it is: a name of
+/// lower-case labels (letters, digits, `-`), an IPv4 address in dotted decimal, or an IPv6 address
+/// in brackets. A name whose last label is a number is read as an IPv4 address, as a browser does.
+std::string host_problem(std::string_view host) {
   using scpi::ascii::is_digit;
   using scpi::ascii::is_lower;
-  const auto host_character = [](char c) {
-    return is_lower(c) || is_digit(c) ||
-           std::string_view(".-:[]").find(c) != std::string_view::npos;
-  };
-  std::string_view host = text;
-  const bool scheme = host.starts_with("http://") || host.starts_with("https://");
-  host.remove_prefix(scheme ? host.find("//") + 2 : 0);
-  // A host starts with a letter, a digit or the `[` of an IPv6 address, never punctuation.
-  const bool host_start =
-      !host.empty() && (is_lower(host.front()) || is_digit(host.front()) || host.front() == '[');
-  if (!scheme || !host_start || !std::ranges::all_of(host, host_character)) {
-    throw std::invalid_argument(std::format(
-        "{} takes an origin such as http://localhost:5173 (lower case, no path), not '{}'", option,
-        text));
+  boost::system::error_code error;
+  if (host.starts_with('[')) {
+    const std::string inside(host.substr(1, host.size() - 2));
+    std::ignore = boost::asio::ip::make_address_v6(inside, error);
+    const bool lower = std::ranges::none_of(inside, scpi::ascii::is_upper);
+    return error || !lower ? "an IPv6 host is an address in brackets, in lower case: [::1]" : "";
+  }
+  const bool name = !host.empty() && std::ranges::all_of(host, [](char c) {
+    return is_lower(c) || is_digit(c) || c == '.' || c == '-';
+  });
+  const std::size_t last = host.rfind('.') + 1;  // 0 without a dot.
+  if (!name || host.starts_with('.') || host.ends_with('.') ||
+      host.find("..") != std::string_view::npos) {
+    return "a host is a lower-case name, an IPv4 address or an IPv6 address in brackets";
+  }
+  if (std::ranges::all_of(host.substr(last), is_digit)) {
+    const boost::asio::ip::address_v4 address =
+        boost::asio::ip::make_address_v4(std::string(host), error);
+    if (error || address.to_string() != host) {
+      return "an IPv4 host is four numbers from 0 to 255: 127.0.0.1";
+    }
+  }
+  return "";
+}
+
+/// Why `text` is not an origin as a browser serializes it (RFC 6454, 6.2), or empty if it is:
+/// `http://` or `https://`, a host (host_problem), and `:port` only when the port is not the
+/// scheme's default, which a browser leaves out.
+std::string origin_problem(std::string_view text) {
+  std::string_view rest = text;
+  std::string_view default_port;
+  if (rest.starts_with("http://")) {
+    default_port = "80";
+  } else if (rest.starts_with("https://")) {
+    default_port = "443";
+  } else {
+    return "it starts with http:// or https://";
+  }
+  rest.remove_prefix(rest.find("//") + 2);
+  // The host is the bracketed IPv6 address, or everything up to a `:`.
+  const std::size_t host_end =
+      rest.starts_with('[') ? std::min(rest.find(']'), rest.size() - 1) + 1 : rest.find(':');
+  const std::string_view host = rest.substr(0, host_end);
+  if (host.starts_with('[') && !host.ends_with(']')) {
+    return "an IPv6 host is an address in brackets, in lower case: [::1]";
+  }
+  rest.remove_prefix(host.size());
+  if (!rest.empty()) {
+    if (!rest.starts_with(':') || rest.find_first_of(":/", 1) != std::string_view::npos) {
+      return "only :port may follow the host, with no path";
+    }
+    const std::string_view port = rest.substr(1);
+    if (port.starts_with('0') || !parse_in_range<std::uint16_t>(port, 1, kMaxPort)) {
+      return "a port is a whole number from 1 to 65535";
+    }
+    if (port == default_port) {
+      return std::format("a browser leaves out the default port {}", default_port);
+    }
+  }
+  return host_problem(host);
+}
+
+/// `text` if it is an origin as a browser sends it in the `Origin` header, which the WebSocket
+/// server compares exactly (origin_problem). Throws std::invalid_argument naming `option` and the
+/// problem otherwise, so an origin that could never match is caught at start.
+std::string parse_origin(std::string_view option, std::string_view text) {
+  if (const std::string problem = origin_problem(text); !problem.empty()) {
+    throw std::invalid_argument(
+        std::format("{} takes an origin as a browser sends it, such as http://localhost:5173 ({}), "
+                    "not '{}'",
+                    option, problem, text));
   }
   return std::string(text);
 }
