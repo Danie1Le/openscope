@@ -20,8 +20,8 @@ export const MAX_REPLY_BYTES = 64 * 2 ** 20;
 
 /** The most entries a Session's error queue holds (docs/scpi-reference.md, Error queue). */
 const QUEUE_DEPTH = 20;
-/** The line that reads the next entry of the Session's error queue. */
-const NEXT_ERROR = "SYST:ERR?";
+/** The line that reads the next entry of the Session's error queue; sent after every line. */
+export const NEXT_ERROR = "SYST:ERR?";
 /**
  * A query of the error queue, in any of its forms: the client reads the queue itself after every
  * line, so a line that replied an entry could not be told from that check.
