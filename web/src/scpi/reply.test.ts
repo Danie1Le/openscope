@@ -3,37 +3,60 @@ import { block, bytes, float32Bytes, texts } from "../test/bytes";
 import { ProtocolError } from "./errors";
 import { blockPayload, float32Values, splitReply, text } from "./reply";
 
+/** `splitReply` with room for every reply these tests split. */
+function split(reply: Uint8Array): Uint8Array[] {
+  return splitReply(reply, 10);
+}
+
 describe("splitReply", () => {
+  it("takes as many fields as the caller allows", () => {
+    expect(texts(splitReply(bytes("1;2;3"), 3))).toEqual(["1", "2", "3"]);
+    expect(texts(splitReply(bytes("1"), 1))).toEqual(["1"]);
+  });
+
+  it("rejects a reply with more fields than the caller allows", () => {
+    expect(() => splitReply(bytes("1;2;3;4"), 3)).toThrow(ProtocolError);
+    expect(() => splitReply(bytes(";"), 1)).toThrow(ProtocolError);
+  });
+
+  it("stops at the first field too many, not after splitting the whole reply", () => {
+    // 8 MiB of `;` would be 8 million fields; it must fail fast without making them.
+    const reply = new Uint8Array(8 * 2 ** 20).fill(0x3b);
+    const started = performance.now();
+    expect(() => splitReply(reply, 5)).toThrow("more than 5 fields");
+    expect(performance.now() - started).toBeLessThan(50);
+  });
+
   it("returns a single reply as one field", () => {
-    expect(texts(splitReply(bytes("OpenScope,OS-4,1,0.1")))).toEqual(["OpenScope,OS-4,1,0.1"]);
+    expect(texts(split(bytes("OpenScope,OS-4,1,0.1")))).toEqual(["OpenScope,OS-4,1,0.1"]);
   });
 
   it("splits the replies of a line's queries on ;", () => {
-    expect(texts(splitReply(bytes('1;0;0,"No error"')))).toEqual(["1", "0", '0,"No error"']);
+    expect(texts(split(bytes('1;0;0,"No error"')))).toEqual(["1", "0", '0,"No error"']);
   });
 
   it("returns an empty reply as one empty field", () => {
-    expect(texts(splitReply(bytes("")))).toEqual([""]);
+    expect(texts(split(bytes("")))).toEqual([""]);
   });
 
   it("keeps a ; inside a double-quoted string", () => {
-    expect(texts(splitReply(bytes('-200,"Execution error;No signal";1')))).toEqual([
+    expect(texts(split(bytes('-200,"Execution error;No signal";1')))).toEqual([
       '-200,"Execution error;No signal"',
       "1",
     ]);
   });
 
   it("keeps a ; inside a single-quoted string, and a double quote in it", () => {
-    expect(texts(splitReply(bytes(`'a;"b';2`)))).toEqual([`'a;"b'`, "2"]);
+    expect(texts(split(bytes(`'a;"b';2`)))).toEqual([`'a;"b'`, "2"]);
   });
 
   it("reads a doubled quote as a quote inside the string", () => {
-    expect(texts(splitReply(bytes('0,"say ""a;b""";3')))).toEqual(['0,"say ""a;b"""', "3"]);
+    expect(texts(split(bytes('0,"say ""a;b""";3')))).toEqual(['0,"say ""a;b"""', "3"]);
   });
 
   it("keeps ;, quotes, # and newlines inside a block as data", () => {
     const data = bytes(";\"'#9\n;");
-    const fields = splitReply(bytes("1;", block(data), ";2"));
+    const fields = split(bytes("1;", block(data), ";2"));
     expect(fields).toHaveLength(3);
     expect(blockPayload(fields[1] ?? new Uint8Array())).toEqual(data);
     expect(texts([fields[0] ?? new Uint8Array(), fields[2] ?? new Uint8Array()])).toEqual([
@@ -43,11 +66,11 @@ describe("splitReply", () => {
   });
 
   it("reads an empty block and a block that ends the reply", () => {
-    expect(texts(splitReply(bytes("#10;#13abc")))).toEqual(["#10", "#13abc"]);
+    expect(texts(split(bytes("#10;#13abc")))).toEqual(["#10", "#13abc"]);
   });
 
   it("reads a header with nine length digits", () => {
-    expect(texts(splitReply(bytes("#9000000002ab;x")))).toEqual(["#9000000002ab", "x"]);
+    expect(texts(split(bytes("#9000000002ab;x")))).toEqual(["#9000000002ab", "x"]);
   });
 
   it.each([
@@ -64,16 +87,16 @@ describe("splitReply", () => {
     ["a block one byte short", "#14abc"],
     ["an absurd block length", "#9999999999abc"],
   ])("rejects %s", (_, reply) => {
-    expect(() => splitReply(bytes(reply))).toThrow(ProtocolError);
+    expect(() => split(bytes(reply))).toThrow(ProtocolError);
   });
 
   it("names a header the reply ends inside as a bad header, not a short block", () => {
-    expect(() => splitReply(bytes("#312"))).toThrow("not a definite-length block header");
+    expect(() => split(bytes("#312"))).toThrow("not a definite-length block header");
   });
 
   it("returns views of the reply, not copies", () => {
     const reply = bytes("12;34");
-    const [first] = splitReply(reply);
+    const [first] = split(reply);
     expect(first?.buffer).toBe(reply.buffer);
   });
 });

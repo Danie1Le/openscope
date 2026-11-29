@@ -17,16 +17,21 @@ const NINE = 0x39;
  *
  * A `;` separates fields only outside quoted strings (`"..."` or `'...'`, a doubled quote
  * standing for itself) and outside definite-length blocks (`#<n><length><bytes>`), whose bytes
- * may take any value. Throws ProtocolError for a string the reply ends inside or a malformed
- * block, including one whose length runs past the end of the reply.
+ * may take any value. Throws ProtocolError for a string the reply ends inside, a malformed
+ * block (including one whose length runs past the end of the reply), or more than `maxFields`
+ * fields: the caller knows how many queries its line holds, and a peer that is not the engine
+ * could otherwise turn 64 MiB of `;` into tens of millions of views.
  */
-export function splitReply(reply: Uint8Array): Uint8Array[] {
+export function splitReply(reply: Uint8Array, maxFields: number): Uint8Array[] {
   const fields: Uint8Array[] = [];
   let start = 0;
   let position = 0;
   while (position < reply.length) {
     const byte = reply[position];
     if (byte === SEMICOLON) {
+      if (fields.length + 1 === maxFields) {
+        throw new ProtocolError(`a reply of more than ${String(maxFields)} fields`);
+      }
       fields.push(reply.subarray(start, position));
       start = position + 1;
       position = start;
