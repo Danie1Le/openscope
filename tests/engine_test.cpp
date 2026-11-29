@@ -149,10 +149,12 @@ TEST(EngineProcessTest, HelpPrintsTheUsageAndExitsWithStatus0) {
   EXPECT_EQ(engine.output(), engine_usage());
 }
 
-class InvalidCommandLineTest : public testing::TestWithParam<std::vector<std::string>> {};
+// string_view, not std::string: g++-14 on aarch64 crashes (internal compiler error) instantiating
+// gtest's parameter iterator for a parameter type that holds a std::string.
+class InvalidCommandLineTest : public testing::TestWithParam<std::vector<std::string_view>> {};
 
 TEST_P(InvalidCommandLineTest, PrintsTheErrorAndTheUsageAndExitsWithStatus2) {
-  EngineProcess engine(GetParam());
+  EngineProcess engine(std::vector<std::string>(GetParam().begin(), GetParam().end()));
 
   EXPECT_EQ(engine.exit_status(), 2);
   EXPECT_THAT(engine.output(), testing::StartsWith("openscope-engine: "));
@@ -160,9 +162,9 @@ TEST_P(InvalidCommandLineTest, PrintsTheErrorAndTheUsageAndExitsWithStatus2) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Options, InvalidCommandLineTest,
-                         testing::Values(std::vector<std::string>{"--bogus"},
-                                         std::vector<std::string>{"--port", "70000"},
-                                         std::vector<std::string>{"--address", "localhost"}));
+                         testing::Values(std::vector<std::string_view>{"--bogus"},
+                                         std::vector<std::string_view>{"--port", "70000"},
+                                         std::vector<std::string_view>{"--address", "localhost"}));
 
 TEST(EngineProcessTest, PortInUseLogsAnErrorAndExitsWithStatus1) {
   boost::asio::io_context io;

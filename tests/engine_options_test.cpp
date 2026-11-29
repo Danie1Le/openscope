@@ -70,8 +70,10 @@ TEST(EngineOptionsTest, UsageNamesTheDefaultsAndRanges) {
   EXPECT_THAT(usage, HasSubstr("noise (default 0)"));
 }
 
+// The message is `const char*`, not std::string: g++-14 on aarch64 crashes (internal compiler
+// error) instantiating gtest's parameter iterator for a parameter type that holds a std::string.
 class BadEngineOptionsTest
-    : public testing::TestWithParam<std::pair<std::vector<std::string_view>, std::string>> {};
+    : public testing::TestWithParam<std::pair<std::vector<std::string_view>, const char*>> {};
 
 TEST_P(BadEngineOptionsTest, AreRejectedWithAMessageNamingTheOption) {
   const auto& [arguments, message] = GetParam();
