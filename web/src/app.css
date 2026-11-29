@@ -62,16 +62,16 @@ body {
 /* As wide as fits, but short enough to leave the controls on screen. */
 .screen {
   position: relative;
-  width: min(100%, calc((100vh - 9rem) * 10 / 8));
+  width: min(100%, calc((100vh - 9rem) * var(--divisions-aspect)));
   margin: 0 auto;
 }
 
-/* 10 x 8 divisions of equal size. */
+/* Square divisions: App.tsx sets --divisions-aspect and --screen-background from scope/draw.ts. */
 .screen canvas {
   display: block;
   width: 100%;
-  aspect-ratio: 10 / 8;
-  background: #0b0f14;
+  aspect-ratio: var(--divisions-aspect);
+  background: var(--screen-background);
   border-radius: 4px;
 }
 

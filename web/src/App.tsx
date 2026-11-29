@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import {
   type DisplayMetrics,
   type DisplayState,
@@ -6,7 +6,13 @@ import {
   NOT_CONNECTED,
 } from "./display/liveDisplay";
 import { startingEngine } from "./display/engineUrl";
-import { CHANNEL_COLORS, drawScreen } from "./scope/draw";
+import {
+  CHANNEL_COLORS,
+  DIVISIONS_X,
+  DIVISIONS_Y,
+  drawScreen,
+  SCREEN_BACKGROUND,
+} from "./scope/draw";
 import { CHANNELS, type Waveform } from "./scope/frame";
 
 declare global {
@@ -18,6 +24,12 @@ declare global {
 
 /** How often the overlay refreshes; drawing itself runs on every animation frame. */
 const OVERLAY_INTERVAL_MS = 250;
+
+/** The screen's shape and colour for app.css, from the constants the drawing uses. */
+const SCREEN_STYLE = {
+  "--divisions-aspect": String(DIVISIONS_X / DIVISIONS_Y),
+  "--screen-background": SCREEN_BACKGROUND,
+} as CSSProperties;
 
 /** Paints the screen and `waveforms` over the whole of `canvas`, once it is mounted. */
 function paint(canvas: HTMLCanvasElement | null, waveforms: readonly Waveform[]): void {
@@ -112,7 +124,7 @@ export function App() {
         </p>
       </header>
 
-      <div className="screen">
+      <div className="screen" style={SCREEN_STYLE}>
         <canvas ref={canvas} aria-label="Oscilloscope screen" data-testid="screen" />
         {metrics === null ? null : <MetricsOverlay metrics={metrics} />}
         {state.frameError === null ? null : <p className="frame-error">{state.frameError}</p>}
