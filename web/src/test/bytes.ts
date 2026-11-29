@@ -1,5 +1,8 @@
 /** Test helpers that build the bytes the engine sends. */
 
+/** A `WAV:PRE?` reply for a record of 4 samples at 1 MS/s, 1 V/div, offset 0, time zero at 2. */
+export const PREAMBLE = "1E+06,4,1,0,2,0";
+
 /** `parts` joined into one byte array: strings as ASCII, byte arrays as they are. */
 export function bytes(...parts: (string | Uint8Array)[]): Uint8Array {
   const encoded = parts.map((part) => (typeof part === "string" ? ascii(part) : part));

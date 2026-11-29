@@ -1,9 +1,11 @@
 import {
   DEFAULT_ENGINE_URL,
+  NEXT_ERROR,
   ScpiSocket,
   type ScpiSocketOptions,
   type WebSocketLike,
 } from "../scpi/socket";
+import { bytes } from "./bytes";
 
 type Listener = (event: never) => void;
 
@@ -17,6 +19,8 @@ export class FakeWebSocket implements WebSocketLike {
   readonly sent: string[] = [];
   /** The code and reason the client closed with, once it has. */
   closedWith: { code?: number | undefined; reason?: string | undefined } | null = null;
+  /** Called in a microtask after each line is sent, to answer it as the engine would. */
+  respond: ((line: string) => void) | null = null;
   readonly #listeners = new Map<string, Listener[]>();
 
   constructor(readonly url: string) {}
@@ -28,6 +32,9 @@ export class FakeWebSocket implements WebSocketLike {
   send(data: string): void {
     if (this.closedWith !== null) throw new Error("send() on a closed FakeWebSocket");
     this.sent.push(data);
+    queueMicrotask(() => {
+      if (this.closedWith === null) this.respond?.(data);
+    });
   }
 
   close(code?: number, reason?: string): void {
@@ -37,6 +44,17 @@ export class FakeWebSocket implements WebSocketLike {
   }
 
   // The engine's side.
+
+  /**
+   * Answers each line with what `reply` returns for it (null: no reply), and the client's error
+   * check with an empty queue: an engine that queues no errors.
+   */
+  answer(reply: (line: string) => string | null): void {
+    this.respond = (line) => {
+      const answer = line === NEXT_ERROR ? NO_ERROR : reply(line);
+      if (answer !== null) this.receive(bytes(answer));
+    };
+  }
 
   open(): void {
     this.#emit("open", {});
