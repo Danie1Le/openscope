@@ -1,0 +1,269 @@
+/**
+ * The live display's controller: connects to the engine, aligns clocks, reads frames as fast as
+ * the engine answers, draws the newest on each animation frame and measures the result (#91).
+ * React renders its state; it holds no React code so tests can drive it with a fake engine.
+ */
+import { type ClockOffset, endToEndDelay, measureClockOffset } from "../metrics/clock";
+import { FrameRate, RollingStats, type Summary } from "../metrics/metrics";
+import { ScpiError } from "../scpi/errors";
+import { ScpiSocket, wallClock } from "../scpi/socket";
+import {
+  CHANNELS,
+  type ChannelNumber,
+  type Frame,
+  frameLine,
+  parseFrame,
+  readChannelStates,
+  type Waveform,
+} from "../scope/frame";
+
+/** End-to-end delays kept for the percentiles: about 15 s at 60 frames per second. */
+const DELAYS_KEPT = 1000;
+
+/** What the page shows about the connection and the channels; it changes with each event. */
+export interface DisplayState {
+  /** "connecting" covers opening the WebSocket and the clock handshake. */
+  readonly connection: "connecting" | "connected" | "disconnected";
+  /** Why the display disconnected, or the error the last command queued. */
+  readonly message: string | null;
+  /** The error the newest frame line queued, such as -230 before the first capture. */
+  readonly frameError: string | null;
+  /** Whether each channel, CH1 first, is enabled, as the engine last reported. */
+  readonly enabled: readonly boolean[];
+}
+
+/** A display before it first connects. */
+export const NOT_CONNECTED: DisplayState = {
+  connection: "disconnected",
+  message: null,
+  frameError: null,
+  enabled: CHANNELS.map(() => false),
+};
+
+/** What the overlay shows and `window.__openscopeMetrics` exposes to tests. */
+export interface DisplayMetrics {
+  /** Frames drawn since connecting. */
+  readonly frames: number;
+  /** Display frames drawn per second over the last second. */
+  readonly framesPerSecond: number;
+  /** End-to-end delay over the newest frames: engine stamp to the end of the draw calls. */
+  readonly delayMs: Summary | null;
+  /** Frame lines the engine answered with an error (not drawn). */
+  readonly errorFrames: number;
+  /** Engine clock minus browser clock, from the handshake. */
+  readonly clockOffsetMs: number | null;
+  /** The handshake round trip the offset came from: the offset is within half of it. */
+  readonly roundTripMs: number | null;
+}
+
+/** What a LiveDisplay draws with; the rest are test seams with browser defaults. */
+export interface LiveDisplayOptions {
+  /** Draws one frame's waveforms. */
+  readonly draw: (waveforms: readonly Waveform[]) => void;
+  /** Connects to the engine; ScpiSocket.open by default. */
+  readonly open?: (url: string) => Promise<ScpiSocket>;
+  /** Runs a callback before the next repaint, with its timestamp; requestAnimationFrame. */
+  readonly animationFrame?: (callback: (time: number) => void) => void;
+  /** The wall clock in milliseconds since the Unix epoch, as ScpiSocket reads it. */
+  readonly now?: () => number;
+  /** SYST:CLOC? round trips in the clock handshake. */
+  readonly handshakeSamples?: number;
+  /** Milliseconds to wait after a frame line the engine answered with an error. */
+  readonly retryDelayMs?: number;
+}
+
+/**
+ * One connection at a time to the engine, as its own Session: reads display frames, draws them
+ * and measures frame rate and end-to-end delay. Every control is a SCPI line (ADR 0001).
+ */
+export class LiveDisplay {
+  /** Called after every change of `state`. */
+  onChange: ((state: DisplayState) => void) | null = null;
+
+  #state = NOT_CONNECTED;
+  readonly #draw: (waveforms: readonly Waveform[]) => void;
+  readonly #open: (url: string) => Promise<ScpiSocket>;
+  readonly #animationFrame: (callback: (time: number) => void) => void;
+  readonly #now: () => number;
+  readonly #handshakeSamples: number;
+  readonly #retryDelayMs: number;
+
+  /** Goes up with each connect and disconnect, so the loops and callbacks of an older one stop. */
+  #generation = 0;
+  #socket: ScpiSocket | null = null;
+  #clock: ClockOffset | null = null;
+  /** The newest frame read and not yet drawn. */
+  #pending: Frame | null = null;
+  #frames = 0;
+  #errorFrames = 0;
+  #framesPerSecond = 0;
+  #frameRate = new FrameRate();
+  #delays = new RollingStats(DELAYS_KEPT);
+
+  constructor(options: LiveDisplayOptions) {
+    this.#draw = options.draw;
+    this.#open = options.open ?? ((url) => ScpiSocket.open(url));
+    this.#animationFrame =
+      options.animationFrame ?? ((callback) => requestAnimationFrame(callback));
+    this.#now = options.now ?? wallClock;
+    this.#handshakeSamples = options.handshakeSamples ?? 16;
+    this.#retryDelayMs = options.retryDelayMs ?? 100;
+  }
+
+  /** The connection and channel states now. */
+  get state(): DisplayState {
+    return this.#state;
+  }
+
+  /** The measurements now; they stay readable after a disconnect until the next connect. */
+  metrics(): DisplayMetrics {
+    return {
+      frames: this.#frames,
+      framesPerSecond: this.#framesPerSecond,
+      delayMs: this.#delays.summary(),
+      errorFrames: this.#errorFrames,
+      clockOffsetMs: this.#clock?.offset ?? null,
+      roundTripMs: this.#clock?.roundTrip ?? null,
+    };
+  }
+
+  /** Connects to the engine at `url`, closing any connection first; resolves once settled. */
+  async connect(url: string): Promise<void> {
+    this.#close();
+    const generation = this.#generation;
+    this.#clock = null;
+    this.#frames = 0;
+    this.#errorFrames = 0;
+    this.#frameRate = new FrameRate();
+    this.#delays = new RollingStats(DELAYS_KEPT);
+    // The channel states belong to the old engine: the first frame line reads this one's.
+    this.#update({ ...NOT_CONNECTED, connection: "connecting" });
+    let socket: ScpiSocket | null = null;
+    try {
+      socket = await this.#open(url);
+      const clock = await measureClockOffset(socket, this.#handshakeSamples);
+      if (generation !== this.#generation) {
+        socket.close();
+        return;
+      }
+      this.#socket = socket;
+      this.#clock = clock;
+    } catch (error) {
+      socket?.close();
+      this.#end(generation, error);
+      return;
+    }
+    socket.onClose = (reason) => {
+      this.#end(generation, reason);
+    };
+    this.#update({ connection: "connected" });
+    this.#animate(generation);
+    void this.#read(socket, generation);
+  }
+
+  /** Closes the connection, if any. */
+  disconnect(): void {
+    this.#close();
+    this.#update({ connection: "disconnected", message: null });
+  }
+
+  /** Enters the Running run state. */
+  run(): Promise<void> {
+    return this.command("RUN");
+  }
+
+  /** Enters the Stopped run state; frames keep showing the latest capture. */
+  stop(): Promise<void> {
+    return this.command("STOP");
+  }
+
+  /** Arms a Single: one capture, then Stopped. */
+  single(): Promise<void> {
+    return this.command("SING");
+  }
+
+  /** Enables or disables `channel`; the next frames report and read it. */
+  setChannel(channel: ChannelNumber, on: boolean): Promise<void> {
+    return this.command(`CHAN${String(channel)}:DISP ${on ? "ON" : "OFF"}`);
+  }
+
+  /** Runs `line`, showing an error it queued. Lost connections end the display elsewhere. */
+  async command(line: string): Promise<void> {
+    const socket = this.#socket;
+    if (socket === null) return;
+    try {
+      await socket.run(line);
+      this.#update({ message: null });
+    } catch (error) {
+      if (error instanceof ScpiError) this.#update({ message: error.message });
+    }
+  }
+
+  /** Reads frames one line at a time, keeping the newest for the next animation frame. */
+  async #read(socket: ScpiSocket, generation: number): Promise<void> {
+    while (generation === this.#generation) {
+      const channels = CHANNELS.filter((channel) => this.#state.enabled[channel - 1]);
+      try {
+        const { reply } = await socket.query(frameLine(channels));
+        const frame = parseFrame(reply, channels);
+        if (generation !== this.#generation) return;
+        if (frame === null) continue; // Read from two captures: the next frame reads again.
+        this.#pending = frame;
+        // Only on a change: each update renders the page again, and frames come every few ms.
+        const { enabled, frameError } = this.#state;
+        if (frameError !== null || frame.enabled.some((on, index) => on !== enabled[index])) {
+          this.#update({ enabled: frame.enabled, frameError: null });
+        }
+      } catch (error) {
+        if (generation !== this.#generation) return;
+        if (!(error instanceof ScpiError)) {
+          this.#end(generation, error);
+          return;
+        }
+        this.#errorFrames += 1;
+        const enabled = error.reply === null ? null : readChannelStates(error.reply);
+        this.#update({ frameError: error.message, ...(enabled === null ? {} : { enabled }) });
+        await new Promise((resolve) => setTimeout(resolve, this.#retryDelayMs));
+      }
+    }
+  }
+
+  /** Draws the newest frame, if a new one came, on each animation frame. */
+  #animate(generation: number): void {
+    this.#animationFrame((time) => {
+      if (generation !== this.#generation) return;
+      const frame = this.#pending;
+      if (frame !== null && this.#clock !== null) {
+        this.#pending = null;
+        this.#draw(frame.waveforms);
+        this.#delays.add(endToEndDelay(frame.engineTime, this.#now(), this.#clock.offset));
+        this.#frames += 1;
+        this.#frameRate.frameAt(time);
+      }
+      this.#framesPerSecond = this.#frameRate.perSecond(time);
+      this.#animate(generation);
+    });
+  }
+
+  /** Ends connection `generation` for `reason`, unless a newer one has started. */
+  #end(generation: number, reason: unknown): void {
+    if (generation !== this.#generation) return;
+    this.#close();
+    const message = reason instanceof Error ? reason.message : String(reason);
+    this.#update({ connection: "disconnected", message });
+  }
+
+  /** Stops the current connection's loops and closes its socket; the metrics stay readable. */
+  #close(): void {
+    this.#generation += 1;
+    this.#socket?.close();
+    this.#socket = null;
+    this.#pending = null;
+    this.#framesPerSecond = 0;
+  }
+
+  #update(change: Partial<DisplayState>): void {
+    this.#state = { ...this.#state, ...change };
+    this.onChange?.(this.#state);
+  }
+}

@@ -9,7 +9,7 @@ OpenScope is a software oscilloscope engine in C++20. It samples simulated signa
 </p>
 <p align="center"><sub>21 seconds. Every command, reply, waveform and spectrum in it came from the real engine. Select it for the <a href="docs/media/openscope.mp4">MP4 with sound</a>.</sub></p>
 
-The live web display (which will follow [ADR 0001](docs/adr/0001-ui-speaks-scpi-over-websocket.md)) and observability are planned follow-ups and not part of v1.
+A live [web display](#web-display) draws the channels in a browser. Observability is a planned follow-up and not part of v1.
 
 Further reading:
 
@@ -126,6 +126,21 @@ The TCP suite checks every measurement against the Generator's ground truth, wit
 
 `pytest -m latency -s` prints the SCPI latency numbers (NFR-4). The long stability test runs only when asked for, either with `OPENSCOPE_SOAK_SECONDS=3600 pytest --soak -m soak` or through the Soak workflow. See [`docs/benchmarks.md`](docs/benchmarks.md) for both.
 
+## Web display
+
+`web/` holds the live display: a React + TypeScript page that draws every enabled channel as the engine captures it. Following [ADR 0001](docs/adr/0001-ui-speaks-scpi-over-websocket.md), it drives the instrument only with SCPI, sent over the engine's WebSocket transport, and it has its own Session. It needs Node 22 or later.
+
+```sh
+build/release/src/openscope-engine --ws-port 5026   # allows the dev server's origin by default
+cd web && npm ci && npm run dev                      # http://127.0.0.1:5173
+```
+
+The page connects to `ws://127.0.0.1:5026`. To use another engine, add `?engine=ws://host:port` to the page's address or change the Engine field. The page connects on load only to an engine on this machine (`127.0.0.1`, `localhost` or `[::1]`); for any other host it fills in the field and waits for Connect. A page served from any other origin must be allowed with `--ws-origin <origin>`. Each frame is one SCPI line: the engine's clock (`SYST:CLOC?`), the channel states, and each enabled channel's `WAV:PRE?` and `WAV:DATA?` as a float32 block. Each trace is drawn with min/max decimation per pixel column on a 10 x 8 division grid.
+
+The overlay shows the frame rate and the end-to-end delay (p50, p95 and max), measured from the engine's clock stamp to the end of the draw calls. A handshake of `SYST:CLOC?` round trips aligns the two clocks, using the one with the shortest round trip. The same numbers are on `window.__openscopeMetrics`.
+
+`npm run typecheck`, `npm run lint`, `npm test` (Vitest) and `npm run build` are what the Web display CI job runs.
+
 ## Fuzzing
 
 The `fuzz` preset (always Clang) builds a libFuzzer target. It splits raw bytes into lines and feeds them to the instrument's execute-line entry point under ASan and UBSan. The low bit of a line's first byte sends it to one of two Sessions, so cross-Session paths are fuzzed too.
@@ -172,7 +187,7 @@ build/benchmark/bench/live_run 60   # live mode at 4 channels x 1 MS/s for 60 s 
 
 ## CI
 
-Every pull request runs the format check (clang-format and ruff), GCC debug and release, Clang debug with clang-tidy, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks.
+Every pull request runs the format check (clang-format and ruff), GCC debug and release, Clang debug with clang-tidy, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks. Neither is the Web display job, which type-checks, lints, unit-tests and builds `web/`.
 
 ## License
 

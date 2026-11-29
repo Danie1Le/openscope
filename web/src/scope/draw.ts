@@ -17,7 +17,8 @@ export const CHANNEL_COLORS: Readonly<Record<ChannelNumber, string>> = {
   3: "#ee5fd6",
   4: "#59e36b",
 };
-const BACKGROUND = "#0b0f14";
+/** The screen behind the grid; the page uses it for the canvas before the first frame too. */
+export const SCREEN_BACKGROUND = "#0b0f14";
 const GRID = "#2a3440";
 
 /** The part of a 2D canvas context that drawing uses, so tests can record it. */
@@ -49,7 +50,7 @@ export function drawScreen(
   height: number,
   waveforms: readonly Waveform[],
 ): void {
-  painter.fillStyle = BACKGROUND;
+  painter.fillStyle = SCREEN_BACKGROUND;
   painter.fillRect(0, 0, width, height);
   painter.lineWidth = 1;
   painter.strokeStyle = GRID;
