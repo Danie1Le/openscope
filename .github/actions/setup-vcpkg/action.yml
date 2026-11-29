@@ -10,8 +10,9 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~/.cache/vcpkg/archives
-        key: vcpkg-${{ runner.os }}-${{ env.CXX }}-${{ hashFiles('vcpkg.json') }}
-        restore-keys: vcpkg-${{ runner.os }}-${{ env.CXX }}-
+        # The architecture keeps x64 and arm64 runners, which build different triplets, apart.
+        key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.CXX }}-${{ hashFiles('vcpkg.json') }}
+        restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.CXX }}-
     - name: Fetch and bootstrap vcpkg
       shell: bash
       run: |
