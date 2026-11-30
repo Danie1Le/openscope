@@ -222,7 +222,6 @@ Every one of the 40 results (10 measurements on 4 channels) has the same status 
 
 - no frames drawn, or a frame rate of 0;
 - a delay that is not finite or below 0, or a clock offset that is not finite;
-- any of the page's kept delays coming from before the measurement period;
 - settings read back without every channel on;
 - the wall clock moving more than 5 ms against the monotonic clock (see Clock steps below);
 - the engine not exiting with status 0 (a crash shows as its signal).
@@ -239,7 +238,7 @@ How it measures:
   - The test switches CH2 to CH4 on through the page's own switches and keeps the other `*RST` acquisition settings.
   - It then reconnects, so the page's statistics start afresh, and waits for a frame before the measurement period begins.
   - At the end it reads the settings back over TCP: `ACQ:SRAT?;POIN?` and every channel's state.
-- **Measurement period.** 30 s, timed on the test's monotonic clock.
+- **Measurement period.** At least 30 s, timed on the test's monotonic clock. Past 30 s it goes on, checked each second, until it holds all 1000 delays the page keeps (see Percentiles), up to a cap of 120 s. So a slow display is measured for longer, not failed: below about 33 fps, 30 s holds fewer than 1000 frames.
   - Each display frame is one SCPI line, read as soon as the previous one is answered: `SYST:CLOC?`, every channel's state, then `WAV:PRE?` and `WAV:DATA?` (float32) for each enabled channel.
   - The newest frame read is drawn on each `requestAnimationFrame`.
   - Frames drawn and frames the engine answered with an error are counted from the period's start.
@@ -248,13 +247,13 @@ How it measures:
   - The engine takes the stamp before it reads the waveforms. So the delay covers the engine reading them, the transfer, parsing, the wait for the next animation frame and the drawing.
 - **Clock offset.** At connect the page sends 16 `SYST:CLOC?` lines one after another and keeps the one with the shortest round trip. The offset is that line's stamp minus the midpoint of its round trip, so it is right to within half the round trip.
   - Both clocks here are the same machine's, so the offset is near 0.
-- **Percentiles.** The page keeps the delays of the newest 1000 frames (`DELAYS_KEPT`) since it connected and reports nearest-rank p50 and p95 and the maximum. The test records how many of those frames were drawn before the period and requires 0, so the percentiles cover frames of the period alone.
+- **Percentiles.** The page keeps the delays of the newest 1000 frames (`DELAYS_KEPT`) since it connected and reports nearest-rank p50 and p95 and the maximum. Because the period runs until it holds them all, the percentiles cover frames of the period alone. The test records how many were drawn before the period (`delayFramesBeforePeriod`). That count is above 0 only if the period reached its 120 s cap first, below about 8.3 fps, and the results then show it rather than the test failing.
 - **Clock steps.** The engine stamps with the wall clock, and the page counts on from the offset with its monotonic clock, so a wall-clock step or slew during the period would land whole in every delay.
   - The test measures how far the wall clock moved against the monotonic clock over the period, and fails above 5 ms.
   - A first local run on Docker Desktop (WSL2), before this check, read delays of about 700 ms: the host's clock stepped back by about that much during the period.
 
-Measured 2026-11-29 in [CI run 46325846148](https://github.com/Danie1Le/openscope/actions/runs/46325846148) (job [Web display e2e](https://github.com/Danie1Le/openscope/actions/runs/46325846148/job/141544319630)) at commit d0af5dd1fed271586c57f1f9329f720fddf4a23c.
-- Runner: GitHub-hosted `ubuntu-24.04` (image ubuntu24 20261122.23.1, Linux X64, 4 CPUs, Intel(R) Xeon(R) 6975P-C).
+Measured 2026-11-30 in [CI run 46330927531](https://github.com/Danie1Le/openscope/actions/runs/46330927531) (job [Web display e2e](https://github.com/Danie1Le/openscope/actions/runs/46330927531/job/141560298656)) at commit 9ba95c7e113e55f80b2bd45f6bc12a4870879d6b.
+- Runner: GitHub-hosted `ubuntu-24.04` (image ubuntu24 20261122.23.1, Linux X64, 4 CPUs, AMD EPYC 9V45 96-Core Processor).
 - Browser: Chromium 159.0.8154.6, headless, Playwright 1.65.1.
 - Engine: release build, g++-14.
 
@@ -263,18 +262,18 @@ Copied from the job's summary:
 | Setting or result | Value |
 |---|---|
 | Acquisition read back (`ACQ:SRAT?;POIN?`, then CH1 to CH4 on) | `1E+06;10000;1;1;1;1`: 1 MS/s, a record length of 10000, 4 channels |
-| Measurement period | 30.005376776000002 s |
-| Wall clock against monotonic clock over the period | -0.376776000000973 ms |
-| Frames drawn in the period | 1800 |
-| Average frame rate | 59.98924837496931 fps |
-| Frame rate at the end (last second) | 59.995932479153865 fps |
-| End-to-end delay, p50 / p95 / max (newest 1000 frames, 0 from before the period) | 1.54833984375 / 3.01806640625 / 12.05517578125 ms |
+| Measurement period | 30.005287586999998 s |
+| Wall clock against monotonic clock over the period | -0.2875869999988936 ms |
+| Frames drawn in the period | 1801 |
+| Average frame rate | 60.02275414884861 fps |
+| Frame rate at the end (last second) | 60.00600060005992 fps |
+| End-to-end delay, p50 / p95 / max (newest 1000 frames, 0 from before the period) | 1.48193359375 / 5.99267578125 / 14.463623046875 ms |
 | Frames the engine answered with an error, in the period | 0 |
-| Clock offset (engine minus browser) | -0.087890625 ms |
+| Clock offset (engine minus browser) | 0.0546875 ms |
 | Handshake round trip it came from | 0.099853515625 ms |
 | Engine `live` events (blocks dropped or samples skipped) | none |
 
 What the table shows:
 - With all four channels on at a record length of 10000, headless Chromium drew 60 frames per second.
-- For the median frame, its draw calls ended 1.5 ms after the engine stamped the line; for the slowest of the 1000, 12.1 ms after.
+- For the median frame, its draw calls ended 1.5 ms after the engine stamped the line; for the slowest of the 1000, 14.5 ms after.
 - A frame read just after a repaint waits for the next one, up to 16.7 ms at 60 fps, and that wait is part of the delay.
