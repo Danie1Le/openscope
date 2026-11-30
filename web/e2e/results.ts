@@ -1,0 +1,56 @@
+/** What the end-to-end test sets, reads back and counts, apart from the browser and the engine. */
+import { DELAYS_KEPT, type DisplayMetrics } from "../src/display/liveDisplay";
+import { CHANNELS } from "../src/scope/frame";
+
+/** The page's switches the test turns on: every channel but CH1, which `*RST` turns on. */
+export const CHANNEL_SWITCHES = CHANNELS.slice(1).map((channel) => `CH${String(channel)}`);
+
+/** Reads back the sample rate, the record length and each channel's state. */
+export const SETTINGS_QUERY = [
+  "ACQ:SRAT?;POIN?",
+  ...CHANNELS.map((channel) => `:CHAN${String(channel)}:DISP?`),
+].join(";");
+
+/** Whether the reply to SETTINGS_QUERY says every channel is on. */
+export function allChannelsOn(reply: string): boolean {
+  const states = reply.split(";").slice(2);
+  return states.length === CHANNELS.length && states.every((state) => state === "1");
+}
+
+/**
+ * What the page counted over the measurement period, from its metrics at the start and the end.
+ * Its delay percentiles cover the newest DELAYS_KEPT frames since it connected, so
+ * `delayFramesBeforePeriod` says how many of those were drawn before the period began.
+ */
+export function periodCounts(start: DisplayMetrics, end: DisplayMetrics) {
+  const frames = end.frames - start.frames;
+  const delayFrames = Math.min(end.frames, DELAYS_KEPT);
+  return {
+    frames,
+    errorFrames: end.errorFrames - start.errorFrames,
+    delayFrames,
+    delayFramesBeforePeriod: Math.max(0, delayFrames - frames),
+  };
+}
+
+/**
+ * Whether the measurement period should go on, `elapsedMs` into it: always until `minMs`, then
+ * for as long as some of the page's kept delays (`delayFramesBeforePeriod`) were drawn before it
+ * began, so the percentiles cover frames of the period alone, but never past `capMs`. A slow
+ * display just measures longer; at the cap the results say how many kept delays are older.
+ */
+export function keepMeasuring(
+  delayFramesBeforePeriod: number,
+  elapsedMs: number,
+  period: { readonly minMs: number; readonly capMs: number },
+): boolean {
+  if (elapsedMs < period.minMs) return true;
+  return delayFramesBeforePeriod > 0 && elapsedMs < period.capMs;
+}
+
+/** The reply, or `error: <message>` when there is none, to record before checking it. */
+export function replyOrError(reply: Promise<string>): Promise<string> {
+  return reply.catch((error: unknown) => {
+    return `error: ${error instanceof Error ? error.message : String(error)}`;
+  });
+}

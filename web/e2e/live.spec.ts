@@ -1,0 +1,145 @@
+/**
+ * The live display against the real engine (#91): it connects over WebSocket, draws frames of
+ * every channel, and reports the frame rate and end-to-end delay it measured, which this test
+ * writes to a JSON file for the CI job summary and docs/benchmarks.md.
+ */
+import { writeFileSync } from "node:fs";
+import { expect, type Page, test } from "@playwright/test";
+import { PREVIEW_ORIGIN } from "../preview";
+import type { DisplayMetrics } from "../src/display/liveDisplay";
+import { type Engine, query, startEngine, STOP_PATIENCE_MS } from "./engine";
+import {
+  allChannelsOn,
+  CHANNEL_SWITCHES,
+  keepMeasuring,
+  periodCounts,
+  replyOrError,
+  SETTINGS_QUERY,
+} from "./results";
+
+/**
+ * The measurement period, once the display has reconnected with every channel on: at least
+ * `minMs`, and longer, up to `capMs`, until it holds every delay the page keeps (keepMeasuring).
+ */
+const PERIOD = { minMs: 30_000, capMs: 120_000 };
+/** How often the test looks again once the minimum has passed. */
+const POLL_MS = 1_000;
+/** The most the wall clock may move against the monotonic clock in the period, in ms. */
+const MAX_CLOCK_STEP_MS = 5;
+
+test.setTimeout(PERIOD.capMs + POLL_MS + 90_000);
+
+let engine: Engine | undefined;
+
+test.beforeAll(async () => {
+  const path = process.env.OPENSCOPE_ENGINE_PATH;
+  if (path === undefined) throw new Error("set OPENSCOPE_ENGINE_PATH to the engine binary");
+  engine = await startEngine(path, [
+    "--port",
+    "0",
+    "--ws-port",
+    "0",
+    "--ws-origin",
+    PREVIEW_ORIGIN,
+  ]);
+});
+
+test.afterAll(async () => {
+  // Hooks do not take the file's timeout: leave room for SIGTERM, then SIGKILL.
+  test.setTimeout(STOP_PATIENCE_MS + 5_000);
+  if (engine === undefined) return; // beforeAll failed, and reported why.
+  // A crash shows as its signal, such as { code: null, signal: "SIGSEGV" }.
+  expect(await engine.stop()).toEqual({ code: 0, signal: null });
+});
+
+function metrics(page: Page): Promise<DisplayMetrics> {
+  return page.evaluate(() => {
+    const read = window.__openscopeMetrics;
+    if (read === undefined) throw new Error("the page exposes no metrics");
+    return read;
+  });
+}
+
+test("draws live frames of every channel and measures frame rate and delay", async ({
+  page,
+  browser,
+}) => {
+  if (engine === undefined) throw new Error("the engine did not start");
+  const { tcpPort, wsPort, events } = engine;
+  const connection = page.getByTestId("connection");
+  await page.goto(`/?engine=ws://127.0.0.1:${String(wsPort)}`);
+  await expect(connection).toHaveText("connected", { timeout: 15_000 });
+  await expect.poll(async () => (await metrics(page)).frames).toBeGreaterThan(0);
+
+  // Every channel on, through the page's own switches.
+  for (const name of CHANNEL_SWITCHES) {
+    const toggle = page.getByLabel(name, { exact: true });
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+  }
+  // Reconnect, so the page's statistics start afresh with a capture that holds every channel.
+  await page.getByRole("button", { name: "Reconnect" }).click();
+  await expect(connection).toHaveText("connected", { timeout: 15_000 });
+  await expect.poll(async () => (await metrics(page)).frames).toBeGreaterThan(0);
+
+  const start = await metrics(page);
+  const started = { monotonic: performance.now(), wall: Date.now() };
+  const elapsedMs = () => performance.now() - started.monotonic;
+  await page.waitForTimeout(PERIOD.minMs);
+  let end = await metrics(page);
+  while (keepMeasuring(periodCounts(start, end).delayFramesBeforePeriod, elapsedMs(), PERIOD)) {
+    await page.waitForTimeout(POLL_MS);
+    end = await metrics(page);
+  }
+  const measuredSeconds = elapsedMs() / 1000;
+  const clockStepMs = Date.now() - started.wall - measuredSeconds * 1000;
+  const settings = await replyOrError(query(tcpPort, SETTINGS_QUERY));
+  const counts = periodCounts(start, end);
+
+  // Written before the checks, so a failed run, even one whose engine died, shows what it measured.
+  const results = {
+    chromium: browser.version(),
+    viewport: page.viewportSize(),
+    measuredSeconds,
+    clockStepMs,
+    acquisitionQuery: SETTINGS_QUERY,
+    acquisitionReply: settings,
+    frames: counts.frames,
+    averageFramesPerSecond: counts.frames / measuredSeconds,
+    finalFramesPerSecond: end.framesPerSecond,
+    delayFrames: counts.delayFrames,
+    // Above 0 only when the period reached its cap first: the percentiles then include
+    // that many frames drawn before the period began.
+    delayFramesBeforePeriod: counts.delayFramesBeforePeriod,
+    delayMs: end.delayMs,
+    errorFrames: counts.errorFrames,
+    clockOffsetMs: end.clockOffsetMs,
+    roundTripMs: end.roundTripMs,
+    engineLive: events.filter((event) => event.event === "live").at(-1) ?? null,
+  };
+  writeFileSync(
+    process.env.E2E_RESULTS_PATH ?? "e2e-results.json",
+    JSON.stringify(results, null, 2) + "\n",
+  );
+
+  // The engine stamps with the wall clock and the page counts on from it with its monotonic clock,
+  // aligned once at connect; a wall-clock step or slew in the period (NTP, a VM resync) would land
+  // whole in every delay. The engine shares this host's wall clock, so check it here.
+  expect(
+    Math.abs(clockStepMs),
+    "the wall clock moved against the monotonic clock: delays not valid",
+  ).toBeLessThan(MAX_CLOCK_STEP_MS);
+  expect(allChannelsOn(settings), `every channel on, read back from the engine: ${settings}`).toBe(
+    true,
+  );
+
+  // Sanity bounds only: these are measurements, not performance targets.
+  expect(counts.frames).toBeGreaterThan(0);
+  expect(end.framesPerSecond).toBeGreaterThan(0);
+  expect(end.delayMs).not.toBeNull();
+  for (const value of Object.values(end.delayMs ?? {})) {
+    expect(Number.isFinite(value)).toBe(true);
+    expect(value).toBeGreaterThanOrEqual(0);
+  }
+  expect(Number.isFinite(end.clockOffsetMs)).toBe(true);
+});

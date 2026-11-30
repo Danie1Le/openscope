@@ -15,13 +15,6 @@ import {
 } from "./scope/draw";
 import { CHANNELS, type Waveform } from "./scope/frame";
 
-declare global {
-  interface Window {
-    /** The display's metrics, read by the end-to-end test (#91). */
-    readonly __openscopeMetrics?: DisplayMetrics;
-  }
-}
-
 /** How often the overlay refreshes; drawing itself runs on every animation frame. */
 const OVERLAY_INTERVAL_MS = 250;
 

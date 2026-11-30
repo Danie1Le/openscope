@@ -142,6 +142,8 @@ The page connects to `ws://127.0.0.1:5026`. To use another engine, add `?engine=
 
 The overlay shows the frame rate and the end-to-end delay (p50, p95 and max), measured from the engine's clock stamp to the end of the draw calls. A handshake of `SYST:CLOC?` round trips aligns the two clocks, using the one with the shortest round trip. The same numbers are on `window.__openscopeMetrics`.
 
+`npm run e2e` runs the page in headless Chromium against the release engine (`OPENSCOPE_ENGINE_PATH`) and records what it measures; CI runs it as the Web display e2e job. On a GitHub-hosted `ubuntu-24.04` runner, with 4 channels at a record length of 10000 and 1 MS/s, over a measurement period of at least 30 s, it drew 60.02 frames per second, with an end-to-end delay p50 of 1.48 ms and p95 of 5.99 ms ([CI run](https://github.com/Danie1Le/openscope/actions/runs/46330927531), Chromium 159.0.8154.6). [`docs/benchmarks.md`](docs/benchmarks.md#live-web-display-91) has how it is measured and the full numbers.
+
 `npm run typecheck`, `npm run lint`, `npm test` (Vitest) and `npm run build` are what the Web display CI job runs.
 
 ## Fuzzing
@@ -190,7 +192,7 @@ build/benchmark/bench/live_run 60   # live mode at 4 channels x 1 MS/s for 60 s 
 
 ## CI
 
-Every pull request runs the format check (clang-format and ruff), GCC debug and release, Clang debug with clang-tidy, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks. Neither is the Web display job, which type-checks, lints, unit-tests and builds `web/`.
+Every pull request runs the format check (clang-format and ruff), GCC debug and release, Clang debug with clang-tidy, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks. Neither are the Web display job, which type-checks, lints, unit-tests and builds `web/`, and the Web display e2e job, which measures the display against the release engine.
 
 ## License
 

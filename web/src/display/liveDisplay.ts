@@ -18,7 +18,7 @@ import {
 } from "../scope/frame";
 
 /** End-to-end delays kept for the percentiles: about 15 s at 60 frames per second. */
-const DELAYS_KEPT = 1000;
+export const DELAYS_KEPT = 1000;
 
 /** What the page shows about the connection and the channels; it changes with each event. */
 export interface DisplayState {
@@ -54,6 +54,13 @@ export interface DisplayMetrics {
   readonly clockOffsetMs: number | null;
   /** The handshake round trip the offset came from: the offset is within half of it. */
   readonly roundTripMs: number | null;
+}
+
+declare global {
+  interface Window {
+    /** The display's metrics, which App defines and the end-to-end test reads (#91). */
+    readonly __openscopeMetrics?: DisplayMetrics;
+  }
 }
 
 /** What a LiveDisplay draws with; the rest are test seams with browser defaults. */

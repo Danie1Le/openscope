@@ -53,6 +53,71 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  web-e2e:
+    # Not a required check, like Web display. Measures the display against the real engine and
+    # reports the numbers; it asserts sanity bounds only, never performance targets.
+    name: Web display e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-vcpkg
+      - run: cmake --preset release
+      - run: cmake --build --preset release --target openscope_engine_main
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - name: Playwright version
+        id: playwright
+        working-directory: web
+        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browser
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      # The system libraries Chromium needs are installed every run; the browser itself is cached.
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: End-to-end test against the release engine
+        working-directory: web
+        env:
+          OPENSCOPE_ENGINE_PATH: ${{ github.workspace }}/build/release/src/openscope-engine
+        run: npm run e2e
+      - name: Report the measured numbers
+        if: ${{ !cancelled() }}
+        working-directory: web
+        shell: bash
+        env:
+          # A pull request runs on a merge commit; name the branch's own commit as well.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        # Printed to the log too, where the API can read it, which it cannot do for the summary.
+        run: |
+          if [ ! -f e2e-results.json ]; then echo "No results: the test did not reach its measurement."; exit 0; fi
+          {
+            echo "### Web display e2e"
+            echo "Runner: $ImageOS $ImageVersion, $RUNNER_OS $RUNNER_ARCH, $(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p')"
+            echo "Commit: $HEAD_SHA (run on $GITHUB_SHA)"
+            echo '```json'
+            cat e2e-results.json
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-e2e-results
+          path: |
+            web/e2e-results.json
+            web/test-results/
+          if-no-files-found: ignore
+
   build-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
