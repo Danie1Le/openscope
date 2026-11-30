@@ -3,6 +3,7 @@ import { DELAYS_KEPT, type DisplayMetrics } from "../src/display/liveDisplay";
 import {
   allChannelsOn,
   CHANNEL_SWITCHES,
+  keepMeasuring,
   periodCounts,
   replyOrError,
   SETTINGS_QUERY,
@@ -63,6 +64,28 @@ describe("periodCounts", () => {
       delayFrames: 940,
       delayFramesBeforePeriod: 40,
     });
+  });
+});
+
+describe("keepMeasuring", () => {
+  const period = { minMs: 30_000, capMs: 120_000 };
+
+  it("measures for at least the minimum, whatever has been drawn", () => {
+    expect(keepMeasuring(0, 29_999, period)).toBe(true);
+  });
+
+  it("stops at the minimum once every kept delay is from inside the period", () => {
+    expect(keepMeasuring(0, 30_000, period)).toBe(false);
+  });
+
+  it("measures on past the minimum while kept delays come from before the period", () => {
+    // A 30 fps display draws 900 frames in 30 s: 100 of the 1000 kept are older.
+    expect(keepMeasuring(100, 30_000, period)).toBe(true);
+    expect(keepMeasuring(1, 119_999, period)).toBe(true);
+  });
+
+  it("stops at the cap even if kept delays still come from before the period", () => {
+    expect(keepMeasuring(100, 120_000, period)).toBe(false);
   });
 });
 

@@ -33,6 +33,21 @@ export function periodCounts(start: DisplayMetrics, end: DisplayMetrics) {
   };
 }
 
+/**
+ * Whether the measurement period should go on, `elapsedMs` into it: always until `minMs`, then
+ * for as long as some of the page's kept delays (`delayFramesBeforePeriod`) were drawn before it
+ * began, so the percentiles cover frames of the period alone, but never past `capMs`. A slow
+ * display just measures longer; at the cap the results say how many kept delays are older.
+ */
+export function keepMeasuring(
+  delayFramesBeforePeriod: number,
+  elapsedMs: number,
+  period: { readonly minMs: number; readonly capMs: number },
+): boolean {
+  if (elapsedMs < period.minMs) return true;
+  return delayFramesBeforePeriod > 0 && elapsedMs < period.capMs;
+}
+
 /** The reply, or `error: <message>` when there is none, to record before checking it. */
 export function replyOrError(reply: Promise<string>): Promise<string> {
   return reply.catch((error: unknown) => {
