@@ -142,7 +142,7 @@ The page connects to `ws://127.0.0.1:5026`. To use another engine, add `?engine=
 
 The overlay shows the frame rate and the end-to-end delay (p50, p95 and max), measured from the engine's clock stamp to the end of the draw calls. A handshake of `SYST:CLOC?` round trips aligns the two clocks, using the one with the shortest round trip. The same numbers are on `window.__openscopeMetrics`.
 
-`npm run e2e` runs the page in headless Chromium against the release engine (`OPENSCOPE_ENGINE_PATH`) and records what it measures; CI runs it as the Web display e2e job. On a GitHub-hosted `ubuntu-24.04` runner, with 4 channels of 10000 points at 1 MS/s over 30 s, it drew 60.0 frames per second, with an end-to-end delay p50 of 2.36 ms and p95 of 6.96 ms ([CI run](https://github.com/Danie1Le/openscope/actions/runs/46320593559), Chromium 159.0.8154.6). [`docs/benchmarks.md`](docs/benchmarks.md#live-web-display-91) has how it is measured and the full numbers.
+`npm run e2e` runs the page in headless Chromium against the release engine (`OPENSCOPE_ENGINE_PATH`) and records what it measures; CI runs it as the Web display e2e job. On a GitHub-hosted `ubuntu-24.04` runner, with 4 channels at a record length of 10000 and 1 MS/s, over a 30 s measurement period, it drew 59.99 frames per second, with an end-to-end delay p50 of 1.55 ms and p95 of 3.02 ms ([CI run](https://github.com/Danie1Le/openscope/actions/runs/46325846148), Chromium 159.0.8154.6). [`docs/benchmarks.md`](docs/benchmarks.md#live-web-display-91) has how it is measured and the full numbers.
 
 `npm run typecheck`, `npm run lint`, `npm test` (Vitest) and `npm run build` are what the Web display CI job runs.
 

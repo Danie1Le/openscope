@@ -218,38 +218,63 @@ Every one of the 40 results (10 measurements on 4 channels) has the same status 
 
 ## Live web display ([#91](https://github.com/Danie1Le/openscope/issues/91))
 
-`web/e2e/live.spec.ts` runs the built web display in headless Chromium against the release engine, both on the same machine, and reads the numbers the page itself measures (`window.__openscopeMetrics`). The **Web display e2e** CI job runs it on every pull request and prints the results to its step summary and log. As with the other benchmarks, they are reported, not gated: the test checks only that frames arrive, the frame rate is above 0 and the delays are finite and not negative.
+`web/e2e/live.spec.ts` runs the built web display in headless Chromium against the release engine, both on the same machine, and reads the numbers the page itself measures (`window.__openscopeMetrics`). The **Web display e2e** CI job runs it on every pull request and prints the results to its step summary and its log. As with the other benchmarks, the numbers are reported, not gated. The test fails only on sanity bounds:
+
+- no frames drawn, or a frame rate of 0;
+- a delay that is not finite or below 0, or a clock offset that is not finite;
+- any of the page's kept delays coming from before the measurement period;
+- settings read back without every channel on;
+- the wall clock moving more than 5 ms against the monotonic clock (see Clock steps below);
+- the engine not exiting with status 0 (a crash shows as its signal).
 
 ```sh
 CXX=g++-14 cmake --preset release && cmake --build --preset release --target openscope_engine_main
-cd web && npx playwright install chromium
+cd web && npm ci && npx playwright install --with-deps chromium   # the Playwright version package-lock.json pins
 OPENSCOPE_ENGINE_PATH=$PWD/../build/release/src/openscope-engine npm run e2e   # writes e2e-results.json
 ```
 
 How it measures:
 
-- **Setup.** The engine runs with `--port 0 --ws-port 0 --ws-origin http://127.0.0.1:4173`, and the page is served by `vite preview` and opened at `?engine=ws://127.0.0.1:<port>` in a 1280 x 720 viewport. The test switches CH2 to CH4 on through the page's own switches, keeping the `*RST` acquisition settings, then reconnects so the statistics cover the measurement alone. At the end it reads the settings back over TCP: `ACQ:SRAT?;POIN?` and the four channel states.
-- **Window.** 30 s, timed on the test's monotonic clock. Each display frame is one SCPI line, read as soon as the previous one is answered: `SYST:CLOC?`, the four channel states, then `WAV:PRE?` and `WAV:DATA?` (float32) for each enabled channel. The newest frame read is drawn on each `requestAnimationFrame`.
-- **Frame rate.** The average is the frames drawn in the window divided by its length. The final rate is the page's own reading at the end: frames per second over the last second of `requestAnimationFrame` timestamps.
-- **End-to-end delay.** For each frame drawn: the browser's clock right after the draw calls (`performance.timeOrigin + performance.now()`), minus the engine's `SYST:CLOC?` stamp from the same line, moved onto the browser's clock by the clock offset. The engine takes the stamp before it reads the waveforms, so the delay covers the engine reading them, the transfer, parsing, the wait for the next animation frame and drawing.
-- **Clock offset.** At connect the page sends 16 `SYST:CLOC?` lines one after another and keeps the one with the shortest round trip. The offset is the engine's stamp minus the midpoint of that round trip, so it is right to within half the round trip. Both clocks here are the same machine's, so the offset is near 0.
-- **Percentiles.** The page keeps the delays of the newest 1000 frames since it connected: nearest-rank p50 and p95, and the maximum.
-- **Clock steps.** The engine stamps with the wall clock and the page counts on from the offset with its monotonic clock, so a wall-clock step or slew during the window would land whole in every delay. The test measures how far the wall clock moved against the monotonic clock over the window, and fails above 5 ms. A first local run on Docker Desktop (WSL2), before this check, read a delay of about 700 ms because the host's clock stepped back by about that much during the window.
+- **Setup.** The engine runs with `--port 0 --ws-port 0 --ws-origin http://127.0.0.1:4173`. `vite preview` serves the page, which is opened at `?engine=ws://127.0.0.1:<port>` in a 1280 x 720 viewport.
+  - The test switches CH2 to CH4 on through the page's own switches and keeps the other `*RST` acquisition settings.
+  - It then reconnects, so the page's statistics start afresh, and waits for a frame before the measurement period begins.
+  - At the end it reads the settings back over TCP: `ACQ:SRAT?;POIN?` and every channel's state.
+- **Measurement period.** 30 s, timed on the test's monotonic clock.
+  - Each display frame is one SCPI line, read as soon as the previous one is answered: `SYST:CLOC?`, every channel's state, then `WAV:PRE?` and `WAV:DATA?` (float32) for each enabled channel.
+  - The newest frame read is drawn on each `requestAnimationFrame`.
+  - Frames drawn and frames the engine answered with an error are counted from the period's start.
+- **Frame rate.** The average is the frames drawn in the period divided by its length. The final rate is the page's own reading at the end: frames per second over the last second of `requestAnimationFrame` timestamps.
+- **End-to-end delay.** For each frame drawn: the browser's clock right after the draw calls (`performance.timeOrigin + performance.now()`), minus the engine's `SYST:CLOC?` stamp from the same line, moved onto the browser's clock by the clock offset.
+  - The engine takes the stamp before it reads the waveforms. So the delay covers the engine reading them, the transfer, parsing, the wait for the next animation frame and the drawing.
+- **Clock offset.** At connect the page sends 16 `SYST:CLOC?` lines one after another and keeps the one with the shortest round trip. The offset is that line's stamp minus the midpoint of its round trip, so it is right to within half the round trip.
+  - Both clocks here are the same machine's, so the offset is near 0.
+- **Percentiles.** The page keeps the delays of the newest 1000 frames (`DELAYS_KEPT`) since it connected and reports nearest-rank p50 and p95 and the maximum. The test records how many of those frames were drawn before the period and requires 0, so the percentiles cover frames of the period alone.
+- **Clock steps.** The engine stamps with the wall clock, and the page counts on from the offset with its monotonic clock, so a wall-clock step or slew during the period would land whole in every delay.
+  - The test measures how far the wall clock moved against the monotonic clock over the period, and fails above 5 ms.
+  - A first local run on Docker Desktop (WSL2), before this check, read delays of about 700 ms: the host's clock stepped back by about that much during the period.
 
-Measured in [CI run 46320593559](https://github.com/Danie1Le/openscope/actions/runs/46320593559) (job [Web display e2e](https://github.com/Danie1Le/openscope/actions/runs/46320593559/job/141527556600)) at commit 02722778de06f00dabc0e151150a77136a7af081, on the GitHub-hosted `ubuntu-24.04` runner (image ubuntu24 20261122.23.1, Linux X64, 4 CPUs, AMD EPYC 7763 64-Core Processor), Chromium 159.0.8154.6 (Playwright 1.65.1, headless), release engine built with g++-14. Copied from the job's summary:
+Measured 2026-11-29 in [CI run 46325846148](https://github.com/Danie1Le/openscope/actions/runs/46325846148) (job [Web display e2e](https://github.com/Danie1Le/openscope/actions/runs/46325846148/job/141544319630)) at commit d0af5dd1fed271586c57f1f9329f720fddf4a23c.
+- Runner: GitHub-hosted `ubuntu-24.04` (image ubuntu24 20261122.23.1, Linux X64, 4 CPUs, Intel(R) Xeon(R) 6975P-C).
+- Browser: Chromium 159.0.8154.6, headless, Playwright 1.65.1.
+- Engine: release build, g++-14.
+
+Copied from the job's summary:
 
 | Setting or result | Value |
 |---|---|
-| Acquisition (`ACQ:SRAT?;POIN?` and CH1 to CH4 on) | `1E+06;10000;1;1;1;1`: 1 MS/s, 10000 points, 4 channels |
-| Window | 30.010606852000002 s |
-| Wall clock against monotonic clock over the window | 0.3931479999992007 ms |
-| Frames drawn in the window | 1800 |
-| Average frame rate | 59.978793793703055 fps |
-| Frame rate at the end (last second) | 60.00600060006014 fps |
-| End-to-end delay, p50 / p95 / max (newest 1000 frames) | 2.364013671875 / 6.9580078125 / 18.576904296875 ms |
-| Frames the engine answered with an error | 0 |
-| Clock offset (engine minus browser) | 0.05908203125 ms |
-| Handshake round trip it came from | 0.2998046875 ms |
+| Acquisition read back (`ACQ:SRAT?;POIN?`, then CH1 to CH4 on) | `1E+06;10000;1;1;1;1`: 1 MS/s, a record length of 10000, 4 channels |
+| Measurement period | 30.005376776000002 s |
+| Wall clock against monotonic clock over the period | -0.376776000000973 ms |
+| Frames drawn in the period | 1800 |
+| Average frame rate | 59.98924837496931 fps |
+| Frame rate at the end (last second) | 59.995932479153865 fps |
+| End-to-end delay, p50 / p95 / max (newest 1000 frames, 0 from before the period) | 1.54833984375 / 3.01806640625 / 12.05517578125 ms |
+| Frames the engine answered with an error, in the period | 0 |
+| Clock offset (engine minus browser) | -0.087890625 ms |
+| Handshake round trip it came from | 0.099853515625 ms |
 | Engine `live` events (blocks dropped or samples skipped) | none |
 
-What the table shows: with all four channels of 10000 points on, headless Chromium drew 60 frames per second. For the median frame, its draw calls ended 2.4 ms after the engine stamped the line, and for the slowest of the 1000, 18.6 ms after. A frame read just after a repaint waits for the next one, up to 16.7 ms at 60 fps, and that wait is part of the delay.
+What the table shows:
+- With all four channels on at a record length of 10000, headless Chromium drew 60 frames per second.
+- For the median frame, its draw calls ended 1.5 ms after the engine stamped the line; for the slowest of the 1000, 12.1 ms after.
+- A frame read just after a repaint waits for the next one, up to 16.7 ms at 60 fps, and that wait is part of the delay.
