@@ -124,6 +124,20 @@ One run of the default 600 s, on 2026-11-22 on the machine above (release engine
 
 One hour-long run passed on a GitHub-hosted `ubuntu-24.04` runner: the Soak workflow with `seconds=3600` on `main` at de5e643 ([run 45084826659](https://github.com/Danie1Le/openscope/actions/runs/45084826659), 2026-11-22 23:45 to 2026-11-23 00:45 UTC, release engine built with g++-14), `1 passed, 559 deselected in 3600.49s`. Rounds per worker: 232 890 Singles, 5 226 002 reader rounds, 70 869 setting changes and 329 170 connections. Resident memory warmed up and at most: engine 6 040 and 6 192 KiB, the test itself 43 552 and 43 884 KiB, so neither grew by more than 0.4 MiB over the hour. That run predates the dropped-block check, so it did not record the live counters.
 
+Two more hour-long runs, one on each architecture, passed on 2026-11-29: the Soak workflow with `seconds=3600` on `main` at 6e0ad18, release engine built with g++-14, the two jobs running side by side from 08:15 to 09:17 UTC (build included). The acquisition read back from the engine was 4 channels at a record length of 10 000 and 1 MS/s. Both recorded the live counters at stopping, and both were 0 for dropped blocks, skipped samples and discarded captures (NFR-1).
+
+| | x86-64 | arm64 |
+|---|---|---|
+| Run | [46241732330](https://github.com/Danie1Le/openscope/actions/runs/46241732330) | [46241734476](https://github.com/Danie1Le/openscope/actions/runs/46241734476) |
+| Runner | GitHub-hosted `ubuntu-24.04` (image 20261122.23.1) | GitHub-hosted `ubuntu-24.04-arm` (image 20261122.193.1) |
+| pytest | `1 passed, 579 deselected in 3600.61s` | `1 passed, 579 deselected in 3600.67s` |
+| Rounds per worker: Singles, reader rounds, setting changes, connections | 263 329, 6 542 898, 70 790, 328 760 | 242 984, 4 118 487, 70 309, 315 682 |
+| Engine resident memory, warmed up and at most | 7 800 and 8 052 KiB | 6 996 and 7 192 KiB |
+| Test resident memory, warmed up and at most | 43 804 and 44 124 KiB | 42 712 and 43 032 KiB |
+| `dropped_blocks`, `skipped_samples`, `discarded_captures` at stopping | 0, 0, 0 | 0, 0, 0 |
+
+The engine's resident memory grew by 252 KiB over the hour on x86-64 and by 196 KiB on arm64.
+
 ## SPSC ring buffer throughput
 
 `bench/ring_buffer_benchmark.cpp` passes `std::uint64_t` items from a producer thread to a consumer thread through the ring buffer the live pipeline uses (`openscope::SpscRingBuffer`), with queues of 16, 256 and 4096 slots. The producer tries again whenever it finds the queue full, so the rate is the sustained hand-over rate between two cores; `full_per_item` is how many of those retries there were per item.
