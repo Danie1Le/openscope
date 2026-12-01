@@ -16,6 +16,8 @@ const PRE_TRIGGER = 5000;
 const SCALE = 1;
 /** The input range is the offset plus or minus four divisions; samples beyond it are clipped. */
 const RANGE_LIMIT = (DIVISIONS_Y / 2) * SCALE;
+/** The trigger's hysteresis band, 0.1 division of the trigger channel. */
+const HYSTERESIS = 0.1 * SCALE;
 /** A capture in Auto mode collects at most this many samples before it completes untriggered. */
 const COLLECTED_AT_MOST = RECORD_LENGTH + PRE_TRIGGER;
 /** The most samples one call catches up; any more (a background tab) are Skipped samples. */
@@ -34,11 +36,18 @@ export interface Capture {
   readonly samples: ReadonlyMap<ChannelNumber, Float32Array>;
 }
 
-/** A stand-in for the engine, at its `*RST` state: Running, CH1 enabled. */
+/** The trigger settings the demo sets: `TRIGger:SOURce` and `TRIGger:LEVel` in volts. */
+export interface TriggerSettings {
+  readonly source: ChannelNumber;
+  readonly level: number;
+}
+
+/** A stand-in for the engine, at its `*RST` state: Running, CH1 enabled, triggering on CH1 at 0 V. */
 export class SimulatedEngine {
   readonly #now: () => number;
   readonly #generators: Generator[];
   readonly #enabled: boolean[] = CHANNELS.map((channel) => channel === 1);
+  #trigger: TriggerSettings = { source: 1, level: 0 };
   #runState: RunState = "Running";
   #latest: Capture | null = null;
   /** The newest capture completed in this call, until it takes its samples. */
@@ -51,6 +60,10 @@ export class SimulatedEngine {
 
   /** Where the capture in progress started collecting, or null when none is. */
   #collectingFrom: number | null = null;
+  /** Its first sample index, once a trigger event has placed it. */
+  #placedAt: number | null = null;
+  /** True once the trigger channel has passed the band below the level since the last event. */
+  #pastBand = false;
 
   /** `seed` seeds the noise; `now` reads a monotonic clock in milliseconds. */
   constructor({ seed = 1, now = wallClock } = {}) {
@@ -89,6 +102,12 @@ export class SimulatedEngine {
     this.#generator(channel).configure(change, this.#index);
   }
 
+  /** `TRIGger:SOURce` and `TRIGger:LEVel`. */
+  setTrigger(change: Partial<TriggerSettings>): void {
+    this.#dropCapture();
+    this.#trigger = { ...this.#trigger, ...change };
+  }
+
   /** `RUN` keeps a capture already in progress (an armed Single's). */
   run(): void {
     this.#catchUp();
@@ -122,9 +141,11 @@ export class SimulatedEngine {
     this.#discard();
   }
 
-  /** Drops the capture in progress. */
+  /** Drops the capture in progress and restarts the trigger, unarmed. */
   #discard(): void {
     this.#collectingFrom = null;
+    this.#placedAt = null;
+    this.#pastBand = false;
   }
 
   /** Takes the samples the clock has released since the last call. */
@@ -147,18 +168,45 @@ export class SimulatedEngine {
   /** Feeds the capture in progress the samples up to `end`; returns the index it got to. */
   #collect(end: number): number {
     const from = (this.#collectingFrom ??= this.#index);
+    if (this.#placedAt !== null) {
+      const done = Math.min(end, this.#placedAt + RECORD_LENGTH);
+      for (let index = this.#index; index < done; index += 1) this.#fires(index);
+      if (done === this.#placedAt + RECORD_LENGTH) this.#complete(this.#placedAt, false);
+      return done;
+    }
     const limit = Math.min(end, from + COLLECTED_AT_MOST);
+    for (let index = this.#index; index < limit; index += 1) {
+      // An event places time zero only once the pre-trigger samples have filled.
+      if (this.#fires(index) && index - from >= PRE_TRIGGER) {
+        this.#placedAt = index - PRE_TRIGGER;
+        return index + 1;
+      }
+    }
     // Auto: with no event by then, the latest record length becomes an untriggered capture.
     if (limit === from + COLLECTED_AT_MOST) this.#complete(from + PRE_TRIGGER, true);
     return limit;
+  }
+
+  /** Whether the trigger channel's sample at `index` is a rising trigger event. */
+  #fires(index: number): boolean {
+    const volts = this.#clipped(this.#trigger.source, index);
+    if (volts <= Math.fround(this.#trigger.level - HYSTERESIS)) {
+      this.#pastBand = true;
+    } else if (this.#pastBand && volts >= Math.fround(this.#trigger.level)) {
+      this.#pastBand = false;
+      return true;
+    }
+    return false;
   }
 
   /** Completes the capture in progress as the record from `firstIndex`. */
   #complete(firstIndex: number, untriggered: boolean): void {
     this.#completed = () => this.#capture(firstIndex, untriggered);
     this.#collectingFrom = null;
+    this.#placedAt = null;
     if (this.#runState === "Armed-single") {
       this.#runState = "Stopped";
+      this.#pastBand = false; // As the engine's discard() after a Single's capture.
     }
   }
 
