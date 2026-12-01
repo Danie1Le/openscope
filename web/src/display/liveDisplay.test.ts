@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { READ_CLOCK } from "../metrics/clock";
 import { ConnectionError } from "../scpi/errors";
-import { DEFAULT_ENGINE_URL as URL, NEXT_ERROR, type ScpiSocket } from "../scpi/socket";
+import { DEFAULT_ENGINE_URL as URL, NEXT_ERROR } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
 import { block, bytes, float32Bytes, PREAMBLE } from "../test/bytes";
 import { type FakeWebSocket, NO_ERROR, openFake } from "../test/fakeWebSocket";
-import { LiveDisplay } from "./liveDisplay";
+import { LiveDisplay, type LiveDisplayOptions } from "./liveDisplay";
 
 /** The engine's clock runs this far ahead of the browser's. */
 const ENGINE_AHEAD_MS = 5000;
@@ -13,10 +13,12 @@ const ENGINE_AHEAD_MS = 5000;
 const REPLY_MS = 1;
 
 /**
- * A scripted engine behind a FakeWebSocket: answers each line after REPLY_MS with what `answer`
+ * A scripted engine behind a FakeWebSocket: answers each line after `replyMs` with what `answer`
  * returns for it, and keeps the Session's error queue for SYST:ERR?.
  */
 class Engine {
+  /** How long each reply takes to arrive. */
+  replyMs = REPLY_MS;
   readonly lines: string[] = [];
   /** When each line arrived, by the fake clock; the latest time for a line sent more than once. */
   readonly arrivedAt = new Map<string, number>();
@@ -42,7 +44,7 @@ class Engine {
       }
       setTimeout(() => {
         this.#answer(line);
-      }, REPLY_MS);
+      }, this.replyMs);
     };
   }
 
@@ -90,7 +92,7 @@ function animate(): void {
   for (const callback of callbacks) callback(now());
 }
 
-function display(overrides: { open?: (url: string) => Promise<ScpiSocket> } = {}): LiveDisplay {
+function display(overrides: Partial<LiveDisplayOptions> = {}): LiveDisplay {
   return new LiveDisplay({
     open: async (url) => {
       const { socket, engine: fake } = await openFake({ now });
@@ -422,23 +424,75 @@ describe("LiveDisplay.catchGlitch", () => {
     return of.lines.filter((line) => !line.startsWith(READ_CLOCK));
   }
 
-  it("arms a Single, then sends the glitch on a line of its own 5 ms after the Single's answer", async () => {
+  /** The lines `of` received from the first Single to the last glitch line, both included. */
+  function catchLines(of: Engine): string[] {
+    return of.lines.slice(of.lines.indexOf("SING"), of.lines.lastIndexOf(GLITCH_LINE) + 1);
+  }
+
+  // 4 ms: what each line costs the Simulated engine in a browser, the nested-timer clamp.
+  it.each([REPLY_MS, 4])(
+    "arms a Single, then sends the glitch on a line of its own 5 ms after the Single went out, when replies take %i ms",
+    async (replyMs) => {
+      const live = await connected();
+      engine.replyMs = replyMs;
+      await vi.advanceTimersByTimeAsync(10); // A frame line of replyMs is on the wire.
+      const catching = live.catchGlitch();
+      await vi.advanceTimersByTimeAsync(30);
+      await catching;
+      expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
+      const single = engine.arrivedAt.get("SING") ?? NaN;
+      expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(5);
+      expect(live.state.message).toBeNull();
+    },
+  );
+
+  it("sends no frame line from the Single until the glitch line, then reads frames again", async () => {
     const live = await connected();
     const catching = live.catchGlitch();
     await vi.advanceTimersByTimeAsync(20);
     await catching;
-    expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
-    const single = engine.arrivedAt.get("SING") ?? NaN;
-    // The Single's answer takes REPLY_MS; the glitch line is sent 5 ms after it.
-    expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(REPLY_MS + 5);
-    expect(live.state.message).toBeNull();
+    expect(catchLines(engine)).toEqual(["SING", GLITCH_LINE]);
+    const after = engine.lines.slice(engine.lines.indexOf(GLITCH_LINE) + 1);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((line) => line.startsWith(READ_CLOCK))).toBe(true);
   });
 
-  it("sends no glitch to an engine it connected to after the Single", async () => {
+  it("holds the frame lines until the later of two overlapping catches sends its glitch", async () => {
+    const live = await connected();
+    const first = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(3); // The first Single has its answer.
+    const second = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await Promise.all([first, second]);
+    expect(catchLines(engine)).toEqual(["SING", "SING", GLITCH_LINE, GLITCH_LINE]);
+    expect(engine.lines.at(-1)?.startsWith(`${READ_CLOCK};`)).toBe(true); // Then frames again.
+  });
+
+  it("sends no glitch to an engine it connected to during the wait", async () => {
+    // A one-round-trip handshake, so the new connection is up well before the wait ends.
+    const live = display({ handshakeSamples: 1 });
+    const connecting = live.connect(URL);
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    await connecting;
+    const first = engine;
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(2 * REPLY_MS); // The Single has its answer.
+    expect(commands(first)).toEqual(["SING"]);
+    const reconnecting = live.connect(URL);
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    expect(live.state.connection).toBe("connected"); // With 3 ms of the wait left.
+    await vi.advanceTimersByTimeAsync(20);
+    await Promise.all([catching, reconnecting]);
+    expect(engine).not.toBe(first);
+    expect(commands(first)).toEqual(["SING"]);
+    expect(commands(engine)).toEqual([]);
+  });
+
+  it("sends no glitch to an engine it connected to before the Single", async () => {
     const live = await connected();
     const first = engine;
     const catching = live.catchGlitch();
-    const reconnecting = live.connect(URL); // Ends the Single's line before it ran.
+    const reconnecting = live.connect(URL); // Closes the old connection before the Single goes out.
     await vi.advanceTimersByTimeAsync(20);
     await Promise.all([catching, reconnecting]);
     expect(engine).not.toBe(first);
