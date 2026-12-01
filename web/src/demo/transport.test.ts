@@ -5,7 +5,7 @@ import { ScpiError } from "../scpi/errors";
 import { text } from "../scpi/reply";
 import type { ScpiSocket, WebSocketLike } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
-import { CommandTree } from "./commandTree";
+import { command, CommandTree } from "./commandTree";
 import { simulatedCommands } from "./commands";
 import { SimulatedEngine } from "./engine";
 import { SimulatedSocket, simulatedOpener } from "./transport";
@@ -38,6 +38,12 @@ function connect(): Promise<ScpiSocket> {
   return settled(simulatedOpener(tree)("demo"));
 }
 
+/** The differences between each sample and the next. */
+function steps(samples: Float32Array | undefined): number[] {
+  const values = Array.from(samples ?? []);
+  return values.slice(1).map((value, at) => value - (values[at] ?? 0));
+}
+
 describe("SimulatedSocket", () => {
   it("opens, runs lines and replies only in later tasks", async () => {
     const socket: WebSocketLike = new SimulatedSocket(tree);
@@ -46,21 +52,62 @@ describe("SimulatedSocket", () => {
     socket.addEventListener("message", (event) => {
       events.push(text(new Uint8Array(event.data as ArrayBuffer)));
     });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events).toEqual(["open"]);
     socket.send("STOP");
     socket.send(":CHAN1:DISP?;:CHAN2:DISP?");
     // Not even in a microtask: the display's frame loop would then never yield to the page.
     await Promise.resolve();
-    expect(events).toEqual([]);
+    expect(events).toEqual(["open"]);
     expect(engine.runState()).toBe("Running");
     await vi.advanceTimersByTimeAsync(0);
     expect(events).toEqual(["open", "1;0"]);
     expect(engine.runState()).toBe("Stopped");
   });
 
+  it("opens in a later task, not during the constructor", async () => {
+    const socket: WebSocketLike = new SimulatedSocket(tree);
+    const events: string[] = [];
+    socket.addEventListener("open", () => events.push("open"));
+    await Promise.resolve();
+    expect(events).toEqual([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events).toEqual(["open"]);
+  });
+
+  it("throws InvalidStateError from send() before open, and runs nothing", async () => {
+    const socket: WebSocketLike = new SimulatedSocket(tree);
+    expect(() => {
+      socket.send("STOP");
+    }).toThrow(expect.objectContaining({ name: "InvalidStateError" }) as Error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.runState()).toBe("Running");
+    expect(() => {
+      socket.send("STOP");
+    }).not.toThrow();
+  });
+
+  it("fails a close() before open as a browser does: error, then close with 1006", async () => {
+    const socket: WebSocketLike = new SimulatedSocket(tree);
+    const events: unknown[] = [];
+    socket.addEventListener("open", () => events.push("open"));
+    socket.addEventListener("error", () => events.push("error"));
+    socket.addEventListener("close", (event) => events.push(event));
+    socket.close(1000, "done");
+    socket.close(1001);
+    expect(events).toEqual([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events).toEqual(["error", { code: 1006, reason: "" }]);
+    expect(() => {
+      socket.send("STOP");
+    }).not.toThrow(); // Closing, not connecting.
+  });
+
   it("sends each reply as an ArrayBuffer of exactly its bytes", async () => {
     const socket: WebSocketLike = new SimulatedSocket(tree);
     const replies: unknown[] = [];
     socket.addEventListener("message", (event) => replies.push(event.data));
+    await vi.advanceTimersByTimeAsync(0);
     socket.send(READ_CLOCK);
     await vi.advanceTimersByTimeAsync(0);
     expect(replies).toHaveLength(1);
@@ -68,23 +115,45 @@ describe("SimulatedSocket", () => {
     expect(text(new Uint8Array(replies[0] as ArrayBuffer))).toBe(`${String(START)}000`);
   });
 
-  it("drops the lines not yet run and reports the close once, in a later task", async () => {
+  it("sends exactly the reply's bytes even when a command replies with a view of a larger buffer", async () => {
+    const wide = new Uint8Array([9, 9, 65, 66, 67, 9, 9]);
+    const viewing = new CommandTree([
+      command({ header: "VIEW?", parameters: [], run: () => wide.subarray(2, 5) }),
+    ]);
+    const socket: WebSocketLike = new SimulatedSocket(viewing);
+    const replies: ArrayBuffer[] = [];
+    socket.addEventListener("message", (event) => replies.push(event.data as ArrayBuffer));
+    await vi.advanceTimersByTimeAsync(0);
+    socket.send("VIEW?");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]?.byteLength).toBe(3);
+    expect(text(new Uint8Array(replies[0] ?? new ArrayBuffer(0)))).toBe("ABC");
+  });
+
+  it("runs the lines sent before close(), delivers no message after it, and reports the close once", async () => {
     const socket: WebSocketLike = new SimulatedSocket(tree);
+    await vi.advanceTimersByTimeAsync(0);
     const events: unknown[] = [];
-    socket.addEventListener("open", () => events.push("open"));
     socket.addEventListener("message", () => events.push("message"));
     socket.addEventListener("close", (event) => events.push(event));
     socket.send("STOP");
+    socket.send(":CHAN1:DISP?");
     socket.close(1000, "done");
     socket.close(1001);
     expect(events).toEqual([]);
     await vi.advanceTimersByTimeAsync(0);
-    socket.send("STOP");
-    await vi.advanceTimersByTimeAsync(0);
+    // As the engine's Session runs a line that was on the wire before the close.
+    expect(engine.runState()).toBe("Stopped");
     expect(events).toEqual([{ code: 1000, reason: "done" }]);
-    expect(engine.runState()).toBe("Running");
+    // A send after close() does nothing.
+    socket.send("RUN");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.runState()).toBe("Stopped");
+    expect(events).toEqual([{ code: 1000, reason: "done" }]);
     // Like a browser's, a close without a code reports 1005, no status received.
     const other: WebSocketLike = new SimulatedSocket(tree);
+    await vi.advanceTimersByTimeAsync(0);
     other.addEventListener("close", (event) => events.push(event));
     other.close();
     await vi.advanceTimersByTimeAsync(0);
@@ -157,8 +226,25 @@ describe("a LiveDisplay on a Simulated engine", () => {
       });
       expect(samples).toHaveLength(10_000);
     }
-    const [, square, , dc] = waveforms;
+    const [sine, square, triangle, dc] = waveforms;
+    // 1 kHz at 1 MS/s: 1000 samples a cycle. A triangle climbs 4 V/1000 samples a step; a sine
+    // never climbs by that step for long, and a square has no steps between its two levels.
+    const sineSteps = steps(sine?.samples);
+    expect(Math.max(...(sine?.samples ?? []))).toBeGreaterThan(0.9999);
+    expect(Math.min(...(sine?.samples ?? []))).toBeLessThan(-0.9999);
+    expect(sineSteps.filter((step) => Math.abs(step - 0.004) < 1e-5).length).toBeLessThan(100);
+    expect(Math.max(...sineSteps.map(Math.abs))).toBeLessThan(0.0063);
     expect(new Set(square?.samples)).toEqual(new Set([1, -1]));
+    const triangleSteps = steps(triangle?.samples);
+    expect(Math.max(...(triangle?.samples ?? []))).toBeGreaterThan(0.99);
+    expect(Math.max(...(triangle?.samples ?? []))).toBeLessThanOrEqual(1);
+    expect(Math.min(...(triangle?.samples ?? []))).toBeLessThan(-0.99);
+    expect(Math.min(...(triangle?.samples ?? []))).toBeGreaterThanOrEqual(-1);
+    expect(Math.max(...triangleSteps.map(Math.abs))).toBeLessThan(0.004 + 1e-5);
+    // Nearly every step is the constant slope, up or down.
+    expect(
+      triangleSteps.filter((step) => Math.abs(Math.abs(step) - 0.004) < 1e-5).length,
+    ).toBeGreaterThan(9_900);
     expect(new Set(dc?.samples)).toEqual(new Set([0.5]));
     expect(live.metrics().frames).toBe(1);
     live.disconnect();
