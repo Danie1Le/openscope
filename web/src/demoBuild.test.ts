@@ -25,7 +25,7 @@ async function builtModules(): Promise<string[]> {
 
 describe("the built page", () => {
   it("holds no demo module in the normal build", async () => {
-    vi.stubEnv("VITE_DEMO", "");
+    vi.stubEnv("VITE_DEMO", undefined); // Unset, as `npm run build` leaves it.
     const modules = await builtModules();
     expect(modules).toContain("src/App.tsx");
     expect(modules.filter((id) => id.startsWith("src/demo/"))).toEqual([]);

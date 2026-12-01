@@ -6,7 +6,7 @@ import {
   LiveDisplay,
   NOT_CONNECTED,
 } from "./display/liveDisplay";
-import { startingEngine } from "./display/engineUrl";
+import { type StartingEngine, startingEngine } from "./display/engineUrl";
 import {
   CHANNEL_COLORS,
   DIVISIONS_X,
@@ -23,8 +23,8 @@ import { CHANNELS, type Waveform } from "./scope/frame";
  */
 const demo = import.meta.env.VITE_DEMO === "1" ? await import("./demo/demoMode") : null;
 
-/** The engine the page starts with, and whether it connects at once. */
-function startingPageEngine(): { url: string; connectNow: boolean } {
+/** The engine the page starts with. */
+function startingPageEngine(): StartingEngine {
   return demo === null
     ? startingEngine(window.location.search)
     : { url: demo.DEMO_ENGINE, connectNow: true };
