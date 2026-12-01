@@ -254,10 +254,12 @@ describe("TYPED and NUMBER", () => {
     "1".repeat(SIZE / 2) + "." + "1".repeat(SIZE / 2) + "!",
   ];
 
-  it.each(slow)("rejects a 64 KiB non-match in well under 50 ms: case %#", (text) => {
+  // A generous absolute limit, not a tight one: the old quadratic regexes took 9-25 s (15 s for TYPED) on
+  // 64 KiB, linear ones take tens of ms, so 1 s separates them even on a slow, loaded machine.
+  it.each(slow)("rejects a 64 KiB non-match in linear time (under 1 s): case %#", (text) => {
     const start = performance.now();
     for (const rule of [boolean, decimal(0, 1), keyword({ RAMP: 1 }), channel]) rule(text);
     expect(matchMnemonic(mnemonic("CHANnel<1-4>"), text)).toBeNull();
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

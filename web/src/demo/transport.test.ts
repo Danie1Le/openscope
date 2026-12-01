@@ -24,6 +24,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -257,20 +258,35 @@ describe("a LiveDisplay on a Simulated engine", () => {
     live.disconnect();
   });
 
-  it("freezes a capture whose CH2 holds the whole 1.5 V, 20-sample glitch it catches", async () => {
-    const { live } = simulatedDisplay();
-    await settled(live.connect("demo"));
-    // The demo's trigger channel: at 500 Hz the Single waits longest for its trigger event.
-    await settled(live.command("SOUR1:FREQ 500"));
-    await settled(live.setChannel(2, true));
-    await settled(live.catchGlitch());
-    await vi.advanceTimersByTimeAsync(30); // Room for the Single's capture to complete.
-    expect(live.state.message).toBeNull();
-    expect(engine.runState()).toBe("Stopped");
-    const capture = engine.latestCapture();
-    expect(glitchAt(capture?.samples.get(2) ?? [])).not.toBeNull();
-    await vi.advanceTimersByTimeAsync(30);
-    expect(engine.latestCapture()).toBe(capture); // Frozen: Stopped after the Single.
-    live.disconnect();
-  });
+  /**
+   * Makes every timer wait at least `floorMs`, as a browser clamps nested timers to 4 ms: each
+   * SimulatedSocket task then costs what it costs on the page, with the frame loop running.
+   */
+  function clampTimers(floorMs: number): void {
+    const fake = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms = 0) =>
+      fake(callback, Math.max(ms, floorMs)),
+    );
+  }
+
+  it.each([0, 4])(
+    "freezes a capture whose CH2 holds the whole 1.5 V, 20-sample glitch it catches, timers clamped to %i ms",
+    async (floorMs) => {
+      clampTimers(floorMs);
+      const { live } = simulatedDisplay();
+      await settled(live.connect("demo"));
+      // The demo's trigger channel: at 500 Hz the Single waits longest for its trigger event.
+      await settled(live.command("SOUR1:FREQ 500"));
+      await settled(live.setChannel(2, true));
+      await settled(live.catchGlitch());
+      await vi.advanceTimersByTimeAsync(30); // Room for the Single's capture to complete.
+      expect(live.state.message).toBeNull();
+      expect(engine.runState()).toBe("Stopped");
+      const capture = engine.latestCapture();
+      expect(glitchAt(capture?.samples.get(2) ?? [])).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(30);
+      expect(engine.latestCapture()).toBe(capture); // Frozen: Stopped after the Single.
+      live.disconnect();
+    },
+  );
 });
