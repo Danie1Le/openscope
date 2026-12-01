@@ -27,6 +27,12 @@ describe("formatReal", () => {
     [1.118034, "1.118034"],
     [-2.5, "-2.5"],
     [-1e6, "-1E+06"],
+    // From 2^53 the engine writes the integer's exact digits (to_chars), not zero-padded shortest ones.
+    [2 ** 53, "9007199254740992"],
+    [2 ** 53 + 2, "9007199254740994"],
+    [2 ** 64, "18446744073709551616"],
+    [-(2 ** 64), "-18446744073709551616"],
+    [1.2345678901234568e21, "1234567890123456774144"],
   ])("writes %s as %s", (value, text) => {
     expect(formatReal(value)).toBe(text);
   });
@@ -43,6 +49,18 @@ describe("preambleReply", () => {
       untriggered: false,
     };
     expect(preambleReply(preamble)).toBe("1E+06,10000,1,0,5000,0");
+  });
+
+  it("writes points and time zero as integers, scale and offset in the real form", () => {
+    const preamble = {
+      sampleRate: 1e6,
+      recordLength: 1_000_000,
+      scale: 1e-4,
+      offset: -1e-5,
+      timeZero: 500_000,
+      untriggered: false,
+    };
+    expect(preambleReply(preamble)).toBe("1E+06,1000000,1E-04,-1E-05,500000,0");
   });
 
   it("reads back as the preamble it was made from", () => {
@@ -67,6 +85,11 @@ describe("float32Block", () => {
 
   it("writes an empty block as #10", () => {
     expect(float32Block(new Float32Array(0))).toEqual(bytes("#10"));
+  });
+
+  it("refuses a block over 999999999 bytes, as the engine does", () => {
+    const over = { length: 250_000_000 } as Float32Array; // 1,000,000,000 bytes, without allocating them
+    expect(() => float32Block(over)).toThrow(RangeError);
   });
 
   it("counts the length's digits for a record of 10000 samples", () => {
