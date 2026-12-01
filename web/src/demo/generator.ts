@@ -61,17 +61,15 @@ export class Generator {
     this.#angleKey = key(3);
   }
 
-  /** What it produces, as the last configure call set it. */
-  get settings(): GeneratorSettings {
-    return this.#settings;
-  }
-
-  /** Applies `settings` from sample index `at` on, keeping the phase at `at`: no jump. */
-  configure(settings: GeneratorSettings, at: number): void {
+  /**
+   * Applies `change` from sample index `at` on, keeping the phase at `at` (no jump). It keeps one
+   * set of settings, so indexes before `at` then read as if the change had always been there.
+   */
+  configure(change: Partial<GeneratorSettings>, at: number): void {
     this.#anchorPhase = this.#phaseAt(at);
     this.#anchorIndex = at;
-    this.#settings = settings;
-    this.#cyclesPerSample = cyclesPerSample(settings.frequency);
+    this.#settings = { ...this.#settings, ...change };
+    this.#cyclesPerSample = cyclesPerSample(this.#settings.frequency);
   }
 
   /** Adds `glitch`, forgetting those that ended before `keepFrom`, the earliest index still read. */
@@ -83,12 +81,9 @@ export class Generator {
   /** The sample at `index`, in volts, before the channel clips it. */
   sample(index: number): number {
     const { function: func, amplitude, offset, noise } = this.#settings;
-    let volts = offset;
-    if (func === "NOIS") {
-      volts += (amplitude / 2) * (2 * uniform(this.#noiseKey, index) - 1);
-    } else {
-      volts += (amplitude / 2) * shape(func, this.#phaseAt(index));
-    }
+    const wave =
+      func === "NOIS" ? 2 * uniform(this.#noiseKey, index) - 1 : shape(func, this.#phaseAt(index));
+    let volts = offset + (amplitude / 2) * wave;
     if (noise > 0) volts += noise * gaussian(this.#radiusKey, this.#angleKey, index);
     for (const { start, duration, magnitude } of this.#glitches) {
       if (index >= start && index < start + duration) volts += magnitude;

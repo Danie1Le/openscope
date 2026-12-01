@@ -9,7 +9,7 @@ import {
 /** A Generator of `seed` with `change` from the *RST settings applied at sample index 0. */
 function configured(change: Partial<GeneratorSettings>, seed = 1): Generator {
   const generator = new Generator(seed);
-  generator.configure({ ...DEFAULT_GENERATOR, ...change }, 0);
+  generator.configure(change, 0);
   return generator;
 }
 
@@ -71,7 +71,7 @@ describe("Generator", () => {
     const generator = new Generator(1);
     // A quarter cycle at 1 kHz reaches the peak at index 250; from there 2 kHz takes 125
     // samples a quarter cycle. Restarting the phase at the new rate would put 375 at -1.
-    generator.configure({ ...DEFAULT_GENERATOR, frequency: 2000 }, 250);
+    generator.configure({ frequency: 2000 }, 250);
     expectClose(samplesAt(generator, [250, 375, 500, 625]), [1, 0, -1, 0]);
   });
 

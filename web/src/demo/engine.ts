@@ -3,6 +3,8 @@
  * src/openscope/capture_assembler.cpp. No timer runs: each call first catches the virtual sample
  * clock up with the injected clock, so a command takes effect at the next sample index.
  */
+import { wallClock } from "../scpi/socket";
+import { DIVISIONS_Y } from "../scope/draw";
 import { CHANNELS, type ChannelNumber, type Preamble } from "../scope/frame";
 import { Generator, type GeneratorSettings, SAMPLE_RATE } from "./generator";
 
@@ -13,7 +15,7 @@ const PRE_TRIGGER = 5000;
 /** Every channel's `*RST` vertical scale in volts per division (its offset is 0 V). */
 const SCALE = 1;
 /** The input range is the offset plus or minus four divisions; samples beyond it are clipped. */
-const RANGE_LIMIT = 4 * SCALE;
+const RANGE_LIMIT = (DIVISIONS_Y / 2) * SCALE;
 /** The trigger's hysteresis band, 0.1 division of the trigger channel. */
 const HYSTERESIS = 0.1 * SCALE;
 /** An Auto capture collects at most this many samples before it completes untriggered. */
@@ -64,7 +66,7 @@ export class SimulatedEngine {
   #pastBand = false;
 
   /** `seed` seeds the noise; `now` reads a monotonic clock in milliseconds. */
-  constructor({ seed = 1, now = () => performance.now() } = {}) {
+  constructor({ seed = 1, now = wallClock } = {}) {
     this.#now = now;
     this.#clockAt = now();
     // One seed per Generator, derived as the engine derives them (instrument.cpp).
@@ -90,20 +92,19 @@ export class SimulatedEngine {
 
   /** `CHANnel<n>:DISPlay`. Like every setter, it drops the capture in progress. */
   setEnabled(channel: ChannelNumber, enabled: boolean): void {
-    this.#settingChanged();
+    this.#dropCapture();
     this.#enabled[channel - 1] = enabled;
   }
 
   /** Changes some of Generator `channel`'s settings (`SOURce<n>:...`). */
   setGenerator(channel: ChannelNumber, change: Partial<GeneratorSettings>): void {
-    this.#settingChanged();
-    const generator = this.#generator(channel);
-    generator.configure({ ...generator.settings, ...change }, this.#index);
+    this.#dropCapture();
+    this.#generator(channel).configure(change, this.#index);
   }
 
   /** `TRIGger:SOURce` and `TRIGger:LEVel`. */
   setTrigger(change: Partial<TriggerSettings>): void {
-    this.#settingChanged();
+    this.#dropCapture();
     this.#trigger = { ...this.#trigger, ...change };
   }
 
@@ -115,15 +116,13 @@ export class SimulatedEngine {
 
   /** `STOP` drops the capture in progress; the latest capture stays. */
   stop(): void {
-    this.#catchUp();
-    this.#discard();
+    this.#dropCapture();
     this.#runState = "Stopped";
   }
 
   /** `SINGle` arms one capture from the next sample index, then stops. */
   single(): void {
-    this.#catchUp();
-    this.#discard();
+    this.#dropCapture();
     this.#runState = "Armed-single";
   }
 
@@ -133,12 +132,11 @@ export class SimulatedEngine {
    */
   injectGlitch(channel: ChannelNumber, magnitude = 2, duration = 1): void {
     this.#catchUp();
-    // No capture still to be made starts further back than a whole Auto collection.
-    const keepFrom = this.#index - COLLECTED_AT_MOST;
+    const keepFrom = this.#collectingFrom ?? this.#index; // The earliest index still to be read.
     this.#generator(channel).inject({ start: this.#index, duration, magnitude }, keepFrom);
   }
 
-  #settingChanged(): void {
+  #dropCapture(): void {
     this.#catchUp();
     this.#discard();
   }
