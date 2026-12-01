@@ -5,7 +5,13 @@ import { DEFAULT_ENGINE_URL as URL, NEXT_ERROR } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
 import { block, bytes, float32Bytes, PREAMBLE } from "../test/bytes";
 import { type FakeWebSocket, NO_ERROR, openFake } from "../test/fakeWebSocket";
-import { LiveDisplay, type LiveDisplayOptions } from "./liveDisplay";
+import {
+  canCatchGlitch,
+  type DisplayState,
+  LiveDisplay,
+  type LiveDisplayOptions,
+  NOT_CONNECTED,
+} from "./liveDisplay";
 
 /** The engine's clock runs this far ahead of the browser's. */
 const ENGINE_AHEAD_MS = 5000;
@@ -457,15 +463,69 @@ describe("LiveDisplay.catchGlitch", () => {
     expect(after.every((line) => line.startsWith(READ_CLOCK))).toBe(true);
   });
 
-  it("holds the frame lines until the later of two overlapping catches sends its glitch", async () => {
+  it("sends one Single and one glitch when called again during a catch, and returns the same catch", async () => {
     const live = await connected();
     const first = live.catchGlitch();
-    await vi.advanceTimersByTimeAsync(3); // The first Single has its answer.
+    await vi.advanceTimersByTimeAsync(3); // The Single has its answer.
     const second = live.catchGlitch();
+    expect(second).toBe(first);
     await vi.advanceTimersByTimeAsync(20);
     await Promise.all([first, second]);
-    expect(catchLines(engine)).toEqual(["SING", "SING", GLITCH_LINE, GLITCH_LINE]);
+    expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
     expect(engine.lines.at(-1)?.startsWith(`${READ_CLOCK};`)).toBe(true); // Then frames again.
+  });
+
+  it("allows a new catch once the last one has ended", async () => {
+    const live = await connected();
+    const first = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await first;
+    const second = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await second;
+    expect(commands(engine)).toEqual(["SING", GLITCH_LINE, "SING", GLITCH_LINE]);
+  });
+
+  it("reports catching in its state from the call to the end of the glitch line", async () => {
+    const live = await connected();
+    const seen: boolean[] = [];
+    live.onChange = (state) => seen.push(state.catching);
+    expect(live.state.catching).toBe(false);
+    const catching = live.catchGlitch();
+    expect(live.state.catching).toBe(true);
+    await vi.advanceTimersByTimeAsync(3);
+    expect(live.state.catching).toBe(true); // Waiting out the 5 ms.
+    await vi.advanceTimersByTimeAsync(20);
+    await catching;
+    expect(live.state.catching).toBe(false);
+    expect(seen.filter((catching) => catching)).not.toHaveLength(0);
+  });
+
+  it("clears catching on connecting again mid-catch, and the old catch ending does not clear the new one's", async () => {
+    const live = display({ handshakeSamples: 1 });
+    const connecting = live.connect(URL);
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    await connecting;
+    const first = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(2 * REPLY_MS); // Its Single has its answer.
+    const reconnecting = live.connect(URL);
+    expect(live.state.catching).toBe(false);
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    await reconnecting;
+    const second = live.catchGlitch(); // A catch of the new connection.
+    expect(second).not.toBe(first);
+    expect(live.state.catching).toBe(true);
+    let secondEnded = false;
+    void second.then(() => {
+      secondEnded = true;
+    });
+    await vi.advanceTimersByTimeAsync(3); // The first catch's wait is over, the second's is not.
+    await first;
+    expect(secondEnded).toBe(false);
+    expect(live.state.catching).toBe(true);
+    await vi.advanceTimersByTimeAsync(20);
+    await second;
+    expect(live.state.catching).toBe(false);
   });
 
   it("sends no glitch to an engine it connected to during the wait", async () => {
@@ -508,5 +568,16 @@ describe("LiveDisplay.catchGlitch", () => {
     await catching;
     expect(live.state).toMatchObject({ connection: "disconnected", message: null });
     expect(engines).toEqual([]);
+  });
+});
+
+describe("canCatchGlitch", () => {
+  const connected: DisplayState = { ...NOT_CONNECTED, connection: "connected" };
+
+  it("offers the catch only when connected and not catching", () => {
+    expect(canCatchGlitch(connected)).toBe(true);
+    expect(canCatchGlitch({ ...connected, catching: true })).toBe(false);
+    expect(canCatchGlitch({ ...NOT_CONNECTED, connection: "connecting" })).toBe(false);
+    expect(canCatchGlitch(NOT_CONNECTED)).toBe(false);
   });
 });

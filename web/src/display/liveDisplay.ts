@@ -38,6 +38,8 @@ export interface DisplayState {
   readonly frameError: string | null;
   /** Whether each channel, CH1 first, is enabled, as the engine last reported. */
   readonly enabled: readonly boolean[];
+  /** Whether a "Catch a glitch" is in progress: the page offers no second one meanwhile. */
+  readonly catching: boolean;
 }
 
 /** A display before it first connects. */
@@ -46,7 +48,13 @@ export const NOT_CONNECTED: DisplayState = {
   message: null,
   frameError: null,
   enabled: CHANNELS.map(() => false),
+  catching: false,
 };
+
+/** Whether the page offers "Catch a glitch": connected, and no catch in progress. */
+export function canCatchGlitch(state: DisplayState): boolean {
+  return state.connection === "connected" && !state.catching;
+}
 
 /** What the overlay shows and `window.__openscopeMetrics` exposes to tests. */
 export interface DisplayMetrics {
@@ -111,7 +119,7 @@ export class LiveDisplay {
   #pending: Frame | null = null;
   /** The frame line last sent, answered or not: once it settles, the socket is idle. */
   #frameLine: Promise<unknown> = Promise.resolve();
-  /** Settles when the newest "Catch a glitch" ends; the frame loop sends no line until then. */
+  /** Settles when the catch in progress ends; the frame loop sends no line until then. */
   #catching: Promise<void> | null = null;
   #frames = 0;
   #errorFrames = 0;
@@ -213,10 +221,17 @@ export class LiveDisplay {
    * on the Simulated engine that pushed the glitch past the capture (#103).
    */
   catchGlitch(): Promise<void> {
+    // One catch at a time: a second click joins the one in progress rather than sending a second
+    // Single, and the frame-line hold waits on exactly one catch.
+    if (this.#catching !== null) return this.#catching;
     const catching = this.#catchGlitch().finally(() => {
-      if (this.#catching === catching) this.#catching = null;
+      // A reconnect clears `#catching` and may start a catch of its own meanwhile.
+      if (this.#catching !== catching) return;
+      this.#catching = null;
+      this.#update({ catching: false });
     });
     this.#catching = catching;
+    this.#update({ catching: true });
     return catching;
   }
 
@@ -311,6 +326,7 @@ export class LiveDisplay {
     this.#generation += 1;
     this.#socket?.close();
     this.#socket = null;
+    this.#catching = null;
     this.#pending = null;
     this.#framesPerSecond = 0;
   }
