@@ -1,11 +1,7 @@
 /**
- * The Simulated engine's core (GLOSSARY.md, ADR 0005): four Generators sampled on a virtual
- * 1 MS/s sample clock, the rising-edge Auto trigger, captures and run control, at the engine's
- * `*RST` settings and following its rules (docs/scpi-reference.md; src/openscope/
- * capture_assembler.cpp). It takes no SCPI: the SCPI front drives these methods.
- *
- * Nothing runs on a timer. Each call first catches the sample clock up with the injected clock,
- * so a command takes effect at the next sample index, as on the engine.
+ * The Simulated engine's core (GLOSSARY.md, ADR 0005), following docs/scpi-reference.md and
+ * src/openscope/capture_assembler.cpp. No timer runs: each call first catches the virtual sample
+ * clock up with the injected clock, so a command takes effect at the next sample index.
  */
 import { CHANNELS, type ChannelNumber, type Preamble } from "../scope/frame";
 import { Generator, type GeneratorSettings, SAMPLE_RATE } from "./generator";
@@ -14,21 +10,15 @@ import { Generator, type GeneratorSettings, SAMPLE_RATE } from "./generator";
 export const RECORD_LENGTH = 10_000;
 /** The time-zero sample at the 50 % trigger position: round(0.5 x (10000 - 1)). */
 export const PRE_TRIGGER = 5000;
-/** Volts per division and offset of every channel, the `*RST` `CHAN<n>:SCAL` and `OFFS`. */
+/** Every channel's `*RST` vertical scale in volts per division (its offset is 0 V). */
 const SCALE = 1;
-const OFFSET = 0;
-/** The input range: the offset plus or minus four divisions; samples beyond it are clipped. */
-const LOWEST = OFFSET - 4 * SCALE;
-const HIGHEST = OFFSET + 4 * SCALE;
+/** The input range is the offset plus or minus four divisions; samples beyond it are clipped. */
+const RANGE_LIMIT = 4 * SCALE;
 /** The trigger's hysteresis band, 0.1 division of the trigger channel. */
 const HYSTERESIS = 0.1 * SCALE;
 /** An Auto capture collects at most this many samples before it completes untriggered. */
 const COLLECTED_AT_MOST = RECORD_LENGTH + PRE_TRIGGER;
-/**
- * The most samples one call catches up. The wall clock may run further ahead (a page in a
- * background tab); those samples are skipped and the sample clock runs behind (GLOSSARY.md:
- * Skipped samples), so no capture has a gap.
- */
+/** The most samples one call catches up; any more (a background tab) are Skipped samples. */
 export const MOST_SAMPLES_PER_CALL = 100_000;
 
 /** What the instrument does with captures (GLOSSARY.md). */
@@ -44,25 +34,10 @@ export interface Capture {
   readonly samples: ReadonlyMap<ChannelNumber, Float32Array>;
 }
 
-/** Where a completed capture lies, before it takes its samples. */
-interface Completed {
-  readonly firstIndex: number;
-  readonly untriggered: boolean;
-}
-
-/** The trigger settings the demo sets (`TRIGger:SOURce`, `TRIGger:LEVel`). */
+/** The trigger settings the demo sets: `TRIGger:SOURce` and `TRIGger:LEVel` in volts. */
 export interface TriggerSettings {
   readonly source: ChannelNumber;
-  /** Volts. */
   readonly level: number;
-}
-
-/** The Simulated engine's seams: its seed and the clock that paces its sample clock. */
-export interface SimulatedEngineOptions {
-  /** Seeds the Generators' noise; the same seed gives the same samples. */
-  readonly seed?: number;
-  /** Milliseconds on a monotonic clock; performance.now by default. */
-  readonly now?: () => number;
 }
 
 /** A stand-in for the engine, at its `*RST` state: Running, CH1 enabled, triggering on CH1 at 0 V. */
@@ -73,10 +48,10 @@ export class SimulatedEngine {
   #trigger: TriggerSettings = { source: 1, level: 0 };
   #runState: RunState = "Running";
   #latest: Capture | null = null;
-  /** The newest capture this call completed, until it takes its samples. */
-  #completed: Completed | null = null;
+  /** The newest capture completed in this call, until it takes its samples. */
+  #completed: (() => Capture) | null = null;
 
-  /** The next sample index, and the clock reading and fraction of a sample it was released at. */
+  /** The next sample index, and the clock reading and fraction of a sample it was reached at. */
   #index = 0;
   #clockAt: number;
   #owed = 0;
@@ -88,65 +63,61 @@ export class SimulatedEngine {
   /** True once the trigger channel has passed the band below the level since the last event. */
   #armed = false;
 
-  constructor({ seed = 1, now = () => performance.now() }: SimulatedEngineOptions = {}) {
+  /** `seed` seeds the noise; `now` reads a monotonic clock in milliseconds. */
+  constructor({ seed = 1, now = () => performance.now() } = {}) {
     this.#now = now;
     this.#clockAt = now();
     // One seed per Generator, derived as the engine derives them (instrument.cpp).
-    this.#generators = CHANNELS.map(
-      (channel) => new Generator(seed * CHANNELS.length + channel - 1),
-    );
+    this.#generators = CHANNELS.map((n) => new Generator(seed * CHANNELS.length + n - 1));
   }
 
-  /** The run state, after catching up. */
   runState(): RunState {
     this.#catchUp();
     return this.#runState;
   }
 
-  /** The latest capture, after catching up; null before the first completes. */
+  /** Null before the first capture completes. */
   latestCapture(): Capture | null {
     this.#catchUp();
     return this.#latest;
   }
 
-  /** Whether `channel` is enabled (`CHANnel<n>:DISPlay?`). */
   isEnabled(channel: ChannelNumber): boolean {
     return this.#enabled[channel - 1] ?? false;
   }
 
-  /** Enables or disables `channel` (`CHANnel<n>:DISPlay`). Drops the capture in progress. */
+  /** `CHANnel<n>:DISPlay`. Like every setter, it drops the capture in progress. */
   setEnabled(channel: ChannelNumber, enabled: boolean): void {
     this.#settingChanged();
     this.#enabled[channel - 1] = enabled;
   }
 
-  /** Changes some of Generator `channel`'s settings (`SOURce<n>:...`) from the next sample index. */
+  /** Changes some of Generator `channel`'s settings (`SOURce<n>:...`). */
   setGenerator(channel: ChannelNumber, change: Partial<GeneratorSettings>): void {
     this.#settingChanged();
     const generator = this.#generator(channel);
     generator.configure({ ...generator.settings, ...change }, this.#index);
   }
 
-  /** Changes the trigger source or level. Drops the capture in progress. */
   setTrigger(change: Partial<TriggerSettings>): void {
     this.#settingChanged();
     this.#trigger = { ...this.#trigger, ...change };
   }
 
-  /** Enters Running, keeping a capture already in progress (`RUN`). */
+  /** `RUN` keeps a capture already in progress (an armed Single's). */
   run(): void {
     this.#catchUp();
     this.#runState = "Running";
   }
 
-  /** Enters Stopped and drops the capture in progress; the latest capture stays (`STOP`). */
+  /** `STOP` drops the capture in progress; the latest capture stays. */
   stop(): void {
     this.#catchUp();
     this.#discard();
     this.#runState = "Stopped";
   }
 
-  /** Arms one capture from the next sample index, then stops (`SINGle`). */
+  /** `SINGle` arms one capture from the next sample index, then stops. */
   single(): void {
     this.#catchUp();
     this.#discard();
@@ -154,23 +125,22 @@ export class SimulatedEngine {
   }
 
   /**
-   * Adds a glitch of `magnitude` volts over `duration` samples to Generator `channel` from the
-   * next sample index (`SOURce<n>:FAULt GLITch`; the defaults are the engine's). It keeps the
-   * capture in progress, which is meant to show it.
+   * `SOURce<n>:FAULt GLITch` (defaults as on the engine): adds `magnitude` volts to `duration`
+   * samples from the next sample index. It keeps the capture in progress, meant to show it.
    */
   injectGlitch(channel: ChannelNumber, magnitude = 2, duration = 1): void {
     this.#catchUp();
-    // No capture still to be made reaches further back than a whole Auto capture's collection.
+    // No capture still to be made starts further back than a whole Auto collection.
     const keepFrom = this.#index - COLLECTED_AT_MOST;
     this.#generator(channel).inject({ start: this.#index, duration, magnitude }, keepFrom);
   }
 
-  /** Catches up, then drops the capture in progress and restarts the trigger. */
   #settingChanged(): void {
     this.#catchUp();
     this.#discard();
   }
 
+  /** Drops the capture in progress and restarts the trigger, unarmed. */
   #discard(): void {
     this.#collectingFrom = null;
     this.#placedAt = null;
@@ -189,7 +159,7 @@ export class SimulatedEngine {
     }
     // Only the newest capture of a call can ever be read, so only it takes its samples.
     if (this.#completed !== null) {
-      this.#latest = this.#take(this.#completed);
+      this.#latest = this.#completed();
       this.#completed = null;
     }
   }
@@ -230,7 +200,7 @@ export class SimulatedEngine {
 
   /** Completes the capture in progress as the record from `firstIndex`. */
   #complete(firstIndex: number, untriggered: boolean): void {
-    this.#completed = { firstIndex, untriggered };
+    this.#completed = () => this.#capture(firstIndex, untriggered);
     this.#collectingFrom = null;
     this.#placedAt = null;
     if (this.#runState === "Armed-single") {
@@ -239,8 +209,8 @@ export class SimulatedEngine {
     }
   }
 
-  /** The completed capture `completed`, with the samples of every enabled channel. */
-  #take({ firstIndex, untriggered }: Completed): Capture {
+  /** The capture from `firstIndex`, with the samples of every enabled channel. */
+  #capture(firstIndex: number, untriggered: boolean): Capture {
     const samples = new Map<ChannelNumber, Float32Array>();
     for (const channel of CHANNELS.filter((n) => this.isEnabled(n))) {
       const values = new Float32Array(RECORD_LENGTH);
@@ -253,7 +223,7 @@ export class SimulatedEngine {
       sampleRate: SAMPLE_RATE,
       recordLength: RECORD_LENGTH,
       scale: SCALE,
-      offset: OFFSET,
+      offset: 0,
       timeZero: PRE_TRIGGER,
       untriggered,
     };
@@ -262,7 +232,8 @@ export class SimulatedEngine {
 
   /** Channel `channel`'s sample at `index` as a float32, held to the input range. */
   #clipped(channel: ChannelNumber, index: number): number {
-    return Math.min(Math.max(Math.fround(this.#generator(channel).sample(index)), LOWEST), HIGHEST);
+    const volts = Math.fround(this.#generator(channel).sample(index));
+    return Math.min(Math.max(volts, -RANGE_LIMIT), RANGE_LIMIT);
   }
 
   #generator(channel: ChannelNumber): Generator {
