@@ -134,6 +134,13 @@ export function App() {
           <button type="button" disabled={!connected} onClick={() => void live.current?.single()}>
             Single
           </button>
+          <button
+            type="button"
+            disabled={!connected}
+            onClick={() => void live.current?.catchGlitch()}
+          >
+            Catch a glitch
+          </button>
         </div>
         <div className="channels" role="group" aria-label="Channels">
           {CHANNELS.map((channel) => (

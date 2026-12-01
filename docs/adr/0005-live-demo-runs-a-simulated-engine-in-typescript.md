@@ -9,3 +9,10 @@ The hosted live demo has no server: it is the real web display, built with a dem
 - **Nothing it times is a measurement.** Captures complete on a virtual 1 MS/s sample clock paced by the browser's clock, with no artificial delay. The whole metrics overlay is hidden in demo mode, clock offset included; `window.__openscopeMetrics` still exists for tests but is shown nowhere. An always-visible banner links to the numbers measured against the real engine (`docs/benchmarks.md`).
 - **The demo never opens a network connection.** It ignores `?engine=` and has no real WebSocket path, so a crafted link cannot point it at another server. The normal build keeps `?engine=`.
 - **The normal build is unaffected.** It contains none of the Simulated engine, and the banner, hint and read-only Engine field render only in demo mode.
+
+## Amendment: Catch a glitch (#103)
+
+Both builds have a "Catch a glitch" button. It sends `SINGle`, then `SOUR2:FAUL GLIT,1.5,20` on a second line 5 ms after the Single's answer, so the Single's frozen capture shows a 1.5 V, 20-sample spike on CH2. Run stays a plain `RUN`.
+
+- **Why a second line.** The Single's capture collects its pre-trigger samples from the Single on, so time zero comes at least half the 10 000-sample record (5 ms) after it, and at the next trigger event of the demo's 500 Hz CH1 within another 2 ms. The capture therefore starts 0 to 2 ms after the Single and ends 10 to 12 ms after it: a glitch arriving 2 to 10 ms after the Single is armed lands inside it. The glitch line waits 5 ms from the Single's answer and then for the display's frame line on the wire, a few ms at most, so it lands about 5 to 8 ms after the Single, with room either side.
+- **Why not one line.** The first design sent `SINGle;:SOUR2:FAUL GLIT,1.5,20`. The glitch then starts at the Single's own sample index, before the capture starts unless time zero falls within the glitch's 20 samples of the earliest it can, so the frozen capture showed the spike only about 1 % of the time (20 of the trigger's 2000-sample period).
