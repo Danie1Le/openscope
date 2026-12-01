@@ -16,7 +16,7 @@ const PRE_TRIGGER = 5000;
 const SCALE = 1;
 /** The input range is the offset plus or minus four divisions; samples beyond it are clipped. */
 const RANGE_LIMIT = (DIVISIONS_Y / 2) * SCALE;
-/** An Auto capture collects at most this many samples before it completes untriggered. */
+/** A capture in Auto mode collects at most this many samples before it completes untriggered. */
 const COLLECTED_AT_MOST = RECORD_LENGTH + PRE_TRIGGER;
 /** The most samples one call catches up; any more (a background tab) are Skipped samples. */
 export const MOST_SAMPLES_PER_CALL = 100_000;
@@ -158,7 +158,6 @@ export class SimulatedEngine {
     this.#completed = () => this.#capture(firstIndex, untriggered);
     this.#collectingFrom = null;
     if (this.#runState === "Armed-single") {
-      this.#discard();
       this.#runState = "Stopped";
     }
   }

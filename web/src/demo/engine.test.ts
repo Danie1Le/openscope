@@ -103,6 +103,34 @@ describe("SimulatedEngine", () => {
     expect(latest(engine).firstIndex).toBe(65_000);
   });
 
+  it("drops the capture in progress on Stop, so Run starts a new one", () => {
+    const { engine, at } = startEngine();
+    at(6000); // Collecting from 0; it would complete at 15000.
+    engine.stop();
+    at(7000);
+    engine.run();
+    at(22_000);
+    expect(latest(engine).firstIndex).toBe(12_000);
+  });
+
+  it("takes exactly one capture when one catch-up runs past a Single's completion", () => {
+    const { engine, at } = startEngine();
+    engine.single();
+    at(90_000); // Six captures' worth of samples in one call.
+    expect(latest(engine).firstIndex).toBe(5000);
+    expect(engine.runState()).toBe("Stopped");
+  });
+
+  it("carries the fraction of a sample between calls", () => {
+    let now = 0;
+    const engine = new SimulatedEngine({ now: () => now });
+    for (let step = 0; step < 30_720; step += 1) {
+      now += 2 ** -11; // 0.48828125 samples, exact in binary: 15000 samples in all.
+      engine.runState();
+    }
+    expect(engine.latestCapture()?.firstIndex).toBe(5000);
+  });
+
   it("keeps an armed Single's capture in progress on Run", () => {
     const { engine, at } = startEngine();
     engine.single();
@@ -126,6 +154,8 @@ describe("SimulatedEngine", () => {
     engine.injectGlitch(2, 10, 1); // Beyond the 4 V input range.
     at(8000);
     engine.injectGlitch(2); // The engine's defaults: 2 V for one sample.
+    at(9000);
+    engine.injectGlitch(2, -10, 1); // Held at the nearer limit, -4 V.
     at(15_000);
     const capture = latest(engine);
     expect(capture.firstIndex).toBe(5000);
@@ -136,6 +166,7 @@ describe("SimulatedEngine", () => {
       ...Array.from({ length: 20 }, (_, n) => [6000 + n, 1.5]),
       [7000, 4],
       [8000, 2],
+      [9000, -4],
     ]);
   });
 
@@ -148,6 +179,24 @@ describe("SimulatedEngine", () => {
     };
     expect(take(9)).toEqual(take(9));
     expect(channel(take(9), 1)).not.toEqual(channel(take(10), 1));
+  });
+
+  it("derives a seed per channel, so the four channels never share noise", () => {
+    const { engine, at } = startEngine(7);
+    for (const n of CHANNELS) {
+      engine.setEnabled(n, true);
+      engine.setGenerator(n, { function: "DC", noise: 0.2 });
+    }
+    at(15_000);
+    const capture = latest(engine);
+    const first = CHANNELS.map((n) => [...channel(capture, n).slice(0, 3)]);
+    // Golden samples for seed 7: the four channels' noise differs.
+    expect(first).toEqual([
+      [-0.13578620553016663, 0.09285152703523636, -0.15157413482666016],
+      [-0.18860116600990295, 0.24009370803833008, 0.09863441437482834],
+      [-0.14055116474628448, 0.08665935695171356, -0.09768200665712357],
+      [-0.034183602780103683, -0.16092611849308014, -0.33391815423965454],
+    ]);
   });
 
   it("skips the samples beyond its catch-up limit, so its clock runs behind", () => {
