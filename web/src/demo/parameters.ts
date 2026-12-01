@@ -33,8 +33,12 @@ export function mnemonic(pattern: string): Mnemonic {
 /** What a typed mnemonic with a suffix outside the pattern's range matches as. */
 export const OUT_OF_RANGE = "out of range";
 
-/** A typed mnemonic: a letter, then letters, digits and `_`; trailing digits are its suffix. */
-const TYPED = /^([A-Za-z][A-Za-z0-9_]*?)([0-9]*)$/;
+/**
+ * A typed mnemonic: a letter, then letters, digits and `_`; trailing digits are its suffix. The
+ * name ends on a letter or `_`, so the digits belong to one group only and a failed match takes
+ * linear time.
+ */
+export const TYPED = /^([A-Za-z](?:[A-Za-z0-9_]*[A-Za-z_])?)([0-9]*)$/;
 
 /**
  * The suffix `typed` (such as `chan2`) gives `pattern`: 1 when left out, 0 when the pattern takes
@@ -59,24 +63,36 @@ export type Rule<T> = (text: string | undefined) => T | ErrorEntry;
 /** IEEE 488.2 white space, as a regular expression class: any byte from 0x00 to 0x20 but `\n`. */
 export const WHITE_SPACE = "[\\0-\\t\\v- ]";
 
-/** A decimal number, then any unit suffix behind optional white space. */
-const NUMBER = new RegExp(
-  `^([+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:E[+-]?[0-9]+)?)${WHITE_SPACE}*([A-Z]*)$`,
+/**
+ * A decimal number, then any unit suffix behind optional white space. The run of digits
+ * before the point is taken whole (`(?![0-9])`), so `[0-9]+` and `[0-9]*` cannot share it in two
+ * ways and a failed match takes linear time.
+ */
+export const NUMBER = new RegExp(
+  `^([+-]?(?:[0-9]+(?![0-9])\\.?[0-9]*|\\.[0-9]+)(?:E[+-]?[0-9]+)?)` + `${WHITE_SPACE}*([A-Z]*)$`,
   "i",
 );
 
 /**
- * A number from `min` to `max`. shortcut: it takes no unit suffix (the engine takes `1kHz`), as
- * the demo sends none, so any suffix reports -131; and a number too small for a double (`1E-999`)
- * reads as 0, where the engine reports -222.
+ * shortcut: a number takes no unit suffix (the engine takes `1kHz`), as the demo sends none, so
+ * any suffix reports -131. The number `text` reads as, or -131; null when it is not a number.
+ */
+function plainNumber(text: string): number | ErrorEntry | null {
+  const [, number, suffix] = NUMBER.exec(text) ?? [];
+  if (number === undefined) return null;
+  return suffix === "" ? Number(number) : INVALID_SUFFIX;
+}
+
+/**
+ * A number from `min` to `max`. shortcut: a number too small for a double (`1E-999`) reads as 0,
+ * where the engine reports -222.
  */
 export function decimal(min: number, max: number): Rule<number> {
   return (text) => {
     if (text === undefined) return MISSING_PARAMETER;
-    const [, number, suffix] = NUMBER.exec(text) ?? [];
-    if (number === undefined) return DATA_TYPE_ERROR;
-    if (suffix !== "") return INVALID_SUFFIX;
-    const value = Number(number);
+    const value = plainNumber(text);
+    if (value === null) return DATA_TYPE_ERROR;
+    if (typeof value !== "number") return value;
     return value >= min && value <= max ? value : DATA_OUT_OF_RANGE;
   };
 }
@@ -84,12 +100,11 @@ export function decimal(min: number, max: number): Rule<number> {
 /** `ON`, `OFF`, or a number that rounds (half away from zero) to non-zero for `ON`. */
 export const boolean: Rule<boolean> = (text) => {
   if (text === undefined) return MISSING_PARAMETER;
-  const word = text.toUpperCase();
-  if (word === "ON" || word === "OFF") return word === "ON";
-  const [, number, suffix] = NUMBER.exec(text) ?? [];
-  if (number === undefined) return TYPED.test(text) ? ILLEGAL_PARAMETER_VALUE : DATA_TYPE_ERROR;
-  if (suffix !== "") return INVALID_SUFFIX;
-  const value = Math.abs(Number(number));
+  if (/^(?:ON|OFF)$/i.test(text)) return text.length === 2; // ASCII only, as the engine.
+  const number = plainNumber(text);
+  if (number === null) return TYPED.test(text) ? ILLEGAL_PARAMETER_VALUE : DATA_TYPE_ERROR;
+  if (typeof number !== "number") return number;
+  const value = Math.abs(number);
   return Number.isFinite(value) ? value >= 0.5 : DATA_OUT_OF_RANGE;
 };
 
@@ -102,12 +117,19 @@ function keywordRule<T>(read: (typed: string) => T | null): Rule<T> {
   };
 }
 
-/** One of `choices`, keyed by mnemonic pattern (`{ SINusoid: "SIN" }`): its value. */
+/**
+ * One of `choices`, keyed by mnemonic pattern (`{ SINusoid: "SIN" }`): its value. A choice takes
+ * no suffix range, which `channel` covers; one that does is a RangeError.
+ */
 export function keyword<T>(choices: Readonly<Record<string, T>>): Rule<T> {
   const patterns = Object.entries(choices).map(([pattern, value]) => ({
     pattern: mnemonic(pattern),
     value,
   }));
+  const suffixed = patterns.find(({ pattern }) => pattern.maxSuffix > 0);
+  if (suffixed !== undefined) {
+    throw new RangeError(`a keyword choice takes no suffix range: ${suffixed.pattern.short}`);
+  }
   return keywordRule(
     (typed) => patterns.find(({ pattern }) => matchMnemonic(pattern, typed) === 0)?.value ?? null,
   );
