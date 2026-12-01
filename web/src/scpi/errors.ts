@@ -1,5 +1,8 @@
 /** What the SCPI client throws, and the error-queue entries the instrument reports. */
 
+/** The most entries a Session's error queue holds (docs/scpi-reference.md, Error queue). */
+export const QUEUE_DEPTH = 20;
+
 /** One entry of a Session's error queue, as `SYST:ERR?` replies it: `<code>,"<message>"`. */
 export interface ErrorEntry {
   readonly code: number;

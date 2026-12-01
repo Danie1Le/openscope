@@ -7,6 +7,7 @@ import {
   type ErrorEntry,
   parseErrorEntry,
   ProtocolError,
+  QUEUE_DEPTH,
   ReplyTimeoutError,
   ScpiError,
 } from "./errors";
@@ -18,8 +19,6 @@ import {
  */
 export const MAX_REPLY_BYTES = 64 * 2 ** 20;
 
-/** The most entries a Session's error queue holds (docs/scpi-reference.md, Error queue). */
-const QUEUE_DEPTH = 20;
 /** The line that reads the next entry of the Session's error queue; sent after every line. */
 export const NEXT_ERROR = "SYST:ERR?";
 /**
