@@ -1,10 +1,21 @@
 import { defineConfig, devices } from "@playwright/test";
 import { PREVIEW_ORIGIN } from "../preview";
 
+/** Builds the page and serves it with `vite preview`. */
+export const PREVIEW_SERVER = {
+  command: "npm run build && npm run preview",
+  cwd: "..",
+  url: PREVIEW_ORIGIN,
+  reuseExistingServer: false,
+  timeout: 120_000,
+};
+
 /** The end-to-end test: the built page, served by `vite preview`, against the real engine. */
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",
+  // The demo page's smoke test needs the demo build: demo.config.ts runs it.
+  testIgnore: "demo.spec.ts",
   outputDir: "../test-results",
   workers: 1,
   retries: 0,
@@ -12,11 +23,5 @@ export default defineConfig({
   reporter: [["list"]],
   use: { ...devices["Desktop Chrome"], baseURL: PREVIEW_ORIGIN },
   projects: [{ name: "chromium" }],
-  webServer: {
-    command: "npm run build && npm run preview",
-    cwd: "..",
-    url: PREVIEW_ORIGIN,
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
+  webServer: PREVIEW_SERVER,
 });

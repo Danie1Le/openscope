@@ -1,0 +1,23 @@
+name: Set up Playwright
+description: >
+  Installs the Chromium that web/'s Playwright version uses, with the system libraries it needs.
+  Run after `npm ci` in web/.
+
+runs:
+  using: composite
+  steps:
+    - name: Playwright version
+      id: playwright
+      shell: bash
+      working-directory: web
+      run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+    - name: Cache the Playwright browser
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+    # The system libraries Chromium needs are installed every run; the browser itself is cached.
+    - name: Install Chromium
+      shell: bash
+      working-directory: web
+      run: npx playwright install --with-deps chromium

@@ -52,6 +52,10 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - uses: ./.github/actions/setup-playwright
+      # The demo page (#103) in a browser, with no engine.
+      - name: Smoke test of the demo page
+        run: npm run e2e:demo
 
   web-e2e:
     # Not a required check, like Web display. Measures the display against the real engine and
@@ -73,18 +77,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
-      - name: Playwright version
-        id: playwright
-        working-directory: web
-        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
-      - name: Cache the Playwright browser
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      # The system libraries Chromium needs are installed every run; the browser itself is cached.
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
+      - uses: ./.github/actions/setup-playwright
       - name: End-to-end test against the release engine
         working-directory: web
         env:
