@@ -70,7 +70,8 @@ describe("Generator", () => {
   it("keeps the phase continuous across a frequency change", () => {
     const generator = new Generator(1);
     // A quarter cycle at 1 kHz reaches the peak at index 250; from there 2 kHz takes 125
-    // samples a quarter cycle. Restarting the phase at the new rate would put 375 at -1.
+    // samples a quarter cycle. Restarting the phase at 0 would put 375 at +1 (a quarter cycle),
+    // and dropping the anchor (375 x 0.002 = 0.75 cycles) would put it at -1.
     generator.configure({ frequency: 2000 }, 250);
     expectClose(samplesAt(generator, [250, 375, 500, 625]), [1, 0, -1, 0]);
   });
@@ -119,6 +120,24 @@ describe("Generator", () => {
     generator.inject({ start: 400, duration: 1, magnitude: 1 }, 120);
     expect(generator.sample(119)).toBeCloseTo(Math.sin(2 * Math.PI * 0.119), 12);
     expect(generator.sample(300)).toBeCloseTo(Math.sin(2 * Math.PI * 0.3) + 1, 12);
+  });
+
+  // generator.cpp folds the frequency with fmod (phase.hpp) so whole cycles cannot eat the
+  // precision of the phase far along the sample clock.
+  it("reads a frequency above the sample rate like its remainder, far along the clock", () => {
+    const far = 1e10;
+    const above = configured({ function: "RAMP", frequency: 1.001e6 });
+    const below = configured({ function: "RAMP", frequency: 1000 });
+    // Exact: the folded rate is the same double, where unfolded 1.001e10 cycles carry ~2e-6 error.
+    expect(above.sample(far + 250)).toBe(below.sample(far + 250));
+    expect(above.sample(far + 250)).toBeCloseTo(-0.5, 9);
+  });
+
+  // generator.cpp wraps with `phase < 1.0 ? phase : 0.0` (phase.hpp): a tiny negative number of
+  // cycles rounds up to exactly 1, which would read as the end of the ramp, not its start.
+  it("wraps a tiny negative number of cycles to phase 0", () => {
+    const generator = configured({ function: "RAMP", frequency: -1e-14 });
+    expect(generator.sample(1)).toBe(-1);
   });
 });
 
