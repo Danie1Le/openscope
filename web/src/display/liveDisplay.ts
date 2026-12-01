@@ -20,6 +20,14 @@ import {
 /** End-to-end delays kept for the percentiles: about 15 s at 60 frames per second. */
 export const DELAYS_KEPT = 1000;
 
+/** The glitch "Catch a glitch" injects: `volts` added to `samples` samples of `channel` (#103). */
+export const GLITCH = { channel: 2, volts: 1.5, samples: 20 } as const;
+/**
+ * How long "Catch a glitch" waits after its Single is armed before injecting the glitch. A glitch
+ * 2 to 10 ms after it lands inside the Single's capture (ADR 0005).
+ */
+const GLITCH_DELAY_MS = 5;
+
 /** What the page shows about the connection and the channels; it changes with each event. */
 export interface DisplayState {
   /** "connecting" covers opening the WebSocket and the clock handshake. */
@@ -189,6 +197,21 @@ export class LiveDisplay {
     return this.command("SING");
   }
 
+  /**
+   * "Catch a glitch": arms a Single, then injects GLITCH on a line of its own GLITCH_DELAY_MS
+   * after the Single's answer, so the Single's frozen capture shows the spike. Sent on one line
+   * with the Single, the glitch would come before the capture starts (ADR 0005).
+   */
+  async catchGlitch(): Promise<void> {
+    const generation = this.#generation;
+    await this.single();
+    await delay(GLITCH_DELAY_MS);
+    // Never into another connection's engine, which armed no Single.
+    if (generation !== this.#generation) return;
+    const { channel, volts, samples } = GLITCH;
+    await this.command(`SOUR${String(channel)}:FAUL GLIT,${String(volts)},${String(samples)}`);
+  }
+
   /** Enables or disables `channel`; the next frames report and read it. */
   setChannel(channel: ChannelNumber, on: boolean): Promise<void> {
     return this.command(`CHAN${String(channel)}:DISP ${on ? "ON" : "OFF"}`);
@@ -230,7 +253,7 @@ export class LiveDisplay {
         this.#errorFrames += 1;
         const enabled = error.reply === null ? null : readChannelStates(error.reply);
         this.#update({ frameError: error.message, ...(enabled === null ? {} : { enabled }) });
-        await new Promise((resolve) => setTimeout(resolve, this.#retryDelayMs));
+        await delay(this.#retryDelayMs);
       }
     }
   }
@@ -273,4 +296,9 @@ export class LiveDisplay {
     this.#state = { ...this.#state, ...change };
     this.onChange?.(this.#state);
   }
+}
+
+/** Resolves after `ms` milliseconds. */
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { READ_CLOCK } from "../metrics/clock";
 import { ConnectionError } from "../scpi/errors";
 import { DEFAULT_ENGINE_URL as URL, NEXT_ERROR, type ScpiSocket } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
@@ -17,6 +18,8 @@ const REPLY_MS = 1;
  */
 class Engine {
   readonly lines: string[] = [];
+  /** When each line arrived, by the fake clock; the latest time for a line sent more than once. */
+  readonly arrivedAt = new Map<string, number>();
   /** Channel states, CH1 first, as `CHAN<n>:DISP?` replies them. */
   enabled = [true, false, false, false];
   /** Errors the next frame line queues instead of its waveforms, such as -230. */
@@ -33,7 +36,10 @@ class Engine {
     readonly url: string,
   ) {
     socket.respond = (line) => {
-      if (line !== NEXT_ERROR) this.lines.push(line);
+      if (line !== NEXT_ERROR) {
+        this.lines.push(line);
+        this.arrivedAt.set(line, now());
+      }
       setTimeout(() => {
         this.#answer(line);
       }, REPLY_MS);
@@ -404,5 +410,49 @@ describe("LiveDisplay commands", () => {
     const live = display();
     await live.run();
     expect(live.state.connection).toBe("disconnected");
+  });
+});
+
+describe("LiveDisplay.catchGlitch", () => {
+  /** The line itself, not built from GLITCH: it is what the engine must receive. */
+  const GLITCH_LINE = "SOUR2:FAUL GLIT,1.5,20";
+
+  /** The lines `engine` received apart from the clock and frame lines. */
+  function commands(of: Engine): string[] {
+    return of.lines.filter((line) => !line.startsWith(READ_CLOCK));
+  }
+
+  it("arms a Single, then sends the glitch on a line of its own 5 ms after the Single's answer", async () => {
+    const live = await connected();
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await catching;
+    expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
+    const single = engine.arrivedAt.get("SING") ?? NaN;
+    // The Single's answer takes REPLY_MS; the glitch line is sent 5 ms after it.
+    expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(REPLY_MS + 5);
+    expect(live.state.message).toBeNull();
+  });
+
+  it("sends no glitch to an engine it connected to after the Single", async () => {
+    const live = await connected();
+    const first = engine;
+    const catching = live.catchGlitch();
+    const reconnecting = live.connect(URL); // Ends the Single's line before it ran.
+    await vi.advanceTimersByTimeAsync(20);
+    await Promise.all([catching, reconnecting]);
+    expect(engine).not.toBe(first);
+    expect(live.state.connection).toBe("connected");
+    expect(commands(first)).toEqual([]);
+    expect(commands(engine)).toEqual([]);
+  });
+
+  it("does nothing while disconnected", async () => {
+    const live = display();
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await catching;
+    expect(live.state).toMatchObject({ connection: "disconnected", message: null });
+    expect(engines).toEqual([]);
   });
 });
