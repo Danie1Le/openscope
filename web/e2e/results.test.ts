@@ -3,7 +3,7 @@ import { DELAYS_KEPT, type DisplayMetrics } from "../src/display/liveDisplay";
 import {
   allChannelsOn,
   CHANNEL_SWITCHES,
-  GLITCH_QUERY,
+  frozenGlitchAt,
   keepMeasuring,
   periodCounts,
   replyOrError,
@@ -90,9 +90,21 @@ describe("keepMeasuring", () => {
   });
 });
 
-describe("the glitch query", () => {
-  it("reads CH2 of the latest capture as ASCII", () => {
-    expect(GLITCH_QUERY).toBe(":WAV:FORM ASC;SOUR CHAN2;DATA?");
+describe("frozenGlitchAt", () => {
+  it("gives where both reads found the spike", () => {
+    expect(frozenGlitchAt(412, 412)).toBe(412);
+  });
+
+  it("fails on two reads that both found none, a capture that was never frozen", () => {
+    expect(() => frozenGlitchAt(null, null)).toThrow("first read found no glitch");
+  });
+
+  it("fails when only the first read found the spike", () => {
+    expect(() => frozenGlitchAt(412, null)).toThrow("second read found no glitch");
+  });
+
+  it("fails when the spike moved between the reads", () => {
+    expect(() => frozenGlitchAt(412, 500)).toThrow("glitch at 412, then at 500");
   });
 });
 

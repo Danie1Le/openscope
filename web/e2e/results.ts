@@ -51,7 +51,21 @@ export function keepMeasuring(
 /** Reads the latest capture of the channel "Catch a glitch" puts its spike on, as ASCII. */
 export const GLITCH_QUERY = `:WAV:FORM ASC;SOUR CHAN${String(GLITCH.channel)};DATA?`;
 
-/** The reply, or `error: <message>` when there is none, to record before checking it. */
+/**
+ * Where the glitch's capture holds its spike, from two reads of it with a pause between: both
+ * must find the spike, at the same place. Two reads that both find none would otherwise agree,
+ * so a capture that was never frozen could pass as a frozen one.
+ */
+export function frozenGlitchAt(first: number | null, second: number | null): number {
+  if (first === null) throw new Error("the first read found no glitch in the capture");
+  if (second === null) throw new Error("the capture changed: the second read found no glitch");
+  if (second !== first) {
+    throw new Error(`the capture changed: glitch at ${String(first)}, then at ${String(second)}`);
+  }
+  return first;
+}
+
+/** The reply, or `error:<message>` when there is none, to record before checking it. */
 export function replyOrError(reply: Promise<string>): Promise<string> {
   return reply.catch((error: unknown) => {
     return `error: ${error instanceof Error ? error.message : String(error)}`;
