@@ -113,7 +113,6 @@ function trim(text: string): string {
   return text.replace(EDGE_SPACE, "");
 }
 
-/** `parts` joined with `;`. */
 function joined(parts: readonly Uint8Array[]): Uint8Array {
   const reply = new Uint8Array(parts.reduce((total, part) => total + part.length + 1, -1));
   reply.fill(SEMICOLON);
