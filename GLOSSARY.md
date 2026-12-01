@@ -38,6 +38,10 @@ _Avoid_: Hardware source
 One connected client (a script over TCP or a browser over WebSocket). It owns its own error queue, waveform-transfer settings and FFT settings (source and window); everything else is shared instrument state.
 _Avoid_: Connection, client (as the noun for the state)
 
+**Simulated engine**:
+A stand-in for the engine that answers the same SCPI from its own Generators, which follow the engine's rules but are a separate implementation; nothing it times is a measurement.
+_Avoid_: Mock engine, fake engine, demo backend
+
 ## Acquisition
 
 **Sample clock**:
