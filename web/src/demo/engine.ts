@@ -18,7 +18,7 @@ const SCALE = 1;
 const RANGE_LIMIT = (DIVISIONS_Y / 2) * SCALE;
 /** The trigger's hysteresis band, 0.1 division of the trigger channel. */
 const HYSTERESIS = 0.1 * SCALE;
-/** An Auto capture collects at most this many samples before it completes untriggered. */
+/** A capture in Auto mode collects at most this many samples before it completes untriggered. */
 const COLLECTED_AT_MOST = RECORD_LENGTH + PRE_TRIGGER;
 /** The most samples one call catches up; any more (a background tab) are Skipped samples. */
 export const MOST_SAMPLES_PER_CALL = 100_000;
@@ -205,7 +205,6 @@ export class SimulatedEngine {
     this.#collectingFrom = null;
     this.#placedAt = null;
     if (this.#runState === "Armed-single") {
-      this.#discard();
       this.#runState = "Stopped";
     }
   }
