@@ -5,7 +5,7 @@
  */
 import { ProtocolError } from "./errors";
 
-const SEMICOLON = 0x3b;
+export const SEMICOLON = 0x3b;
 const HASH = 0x23;
 const DOUBLE_QUOTE = 0x22;
 const SINGLE_QUOTE = 0x27;
