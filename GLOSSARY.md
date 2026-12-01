@@ -38,6 +38,10 @@ _Avoid_: Hardware source
 One connected client (a script over TCP or a browser over WebSocket). It owns its own error queue, waveform-transfer settings and FFT settings (source and window); everything else is shared instrument state.
 _Avoid_: Connection, client (as the noun for the state)
 
+**Simulated engine**:
+A stand-in for the engine that answers the same SCPI from its own Generators, which follow the engine's rules but are a separate implementation; nothing it times is a measurement.
+_Avoid_: Mock engine, fake engine, demo backend
+
 ## Acquisition
 
 **Sample clock**:
@@ -171,7 +175,3 @@ _Avoid_: Capture (for what is drawn), screen
 **End-to-end delay**:
 The time from the engine stamping a display frame's line to the end of the calls that draw it, with the two clocks aligned by a handshake of `SYST:CLOC?` round trips.
 _Avoid_: Latency (alone: the SCPI latency of NFR-4 is a different number)
-
-**Simulated engine**:
-A stand-in for the engine that runs in the browser for the live demo. It speaks the same SCPI and generates signals by the same Generator rules, and nothing it times is a measurement.
-_Avoid_: Mock engine, fake engine, demo backend
