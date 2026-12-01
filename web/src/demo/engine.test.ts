@@ -1,0 +1,218 @@
+import { describe, expect, it } from "vitest";
+import { CHANNELS, type ChannelNumber } from "../scope/frame";
+import { type Capture, MOST_SAMPLES_PER_CALL, SimulatedEngine } from "./engine";
+
+/**
+ * A Simulated engine on a fake clock, and `at(index)` to move that clock to sample index `index`
+ * (1 MS/s: 1000 samples a millisecond). The engine catches up when it is next called.
+ */
+function startEngine(seed = 1) {
+  let now = 0;
+  const engine = new SimulatedEngine({ seed, now: () => now });
+  return {
+    engine,
+    at: (index: number) => {
+      now = index / 1000;
+    },
+  };
+}
+
+describe("SimulatedEngine", () => {
+  it("takes an untriggered capture every record length plus pre-trigger samples", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 3 }); // The 1 V sine never reaches it.
+    at(14_000);
+    expect(engine.latestCapture()).toBeNull();
+    at(15_000);
+    expect(engine.latestCapture()).toMatchObject({
+      firstIndex: 5000,
+      preamble: {
+        sampleRate: 1e6,
+        recordLength: 10_000,
+        scale: 1,
+        offset: 0,
+        timeZero: 5000,
+        untriggered: true,
+      },
+    });
+    at(30_000);
+    expect(engine.latestCapture()?.firstIndex).toBe(20_000);
+  });
+
+  it("places time zero at the first rising crossing after the pre-trigger samples", () => {
+    const { engine, at } = startEngine();
+    // The 1 kHz sine first reaches 0.5 V rising at index 84 (sin(2pi 0.084) = 0.5036) and then
+    // every 1000 samples; 5084 is the first once 5000 pre-trigger samples are in.
+    engine.setTrigger({ level: 0.5 });
+    at(11_000);
+    const capture = latest(engine);
+    expect(capture.firstIndex).toBe(84);
+    expect(capture.preamble).toMatchObject({ timeZero: 5000, untriggered: false });
+    const samples = channel(capture, 1);
+    expect(samples[5000]).toBeGreaterThanOrEqual(0.5);
+    expect(samples[4999]).toBeLessThan(0.5);
+    samples.forEach((value, at) => {
+      expect(value).toBe(Math.fround(Math.sin(2 * Math.PI * ((84 + at) % 1000) * 0.001)));
+    });
+    // The next capture collects from 10084, so its pre-trigger samples fill at 15084.
+    at(21_000);
+    expect(latest(engine).firstIndex).toBe(10_084);
+  });
+
+  it("triggers on the trigger source, even a disabled channel", () => {
+    const { engine, at } = startEngine();
+    // A ramp from -1 V rises through 0.5 V three quarters into its cycle, at index 750.
+    engine.setGenerator(2, { function: "RAMP" });
+    engine.setTrigger({ source: 2, level: 0.5 });
+    at(16_000);
+    const capture = latest(engine);
+    expect(capture.firstIndex).toBe(750);
+    expect([...capture.samples.keys()]).toEqual([1]);
+  });
+
+  it("keeps only the enabled channels, and an enable drops the capture in progress", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 0.5 });
+    at(6000);
+    engine.setEnabled(3, true);
+    expect(CHANNELS.map((n) => engine.isEnabled(n))).toEqual([true, false, true, false]);
+    at(17_000);
+    const capture = latest(engine);
+    expect(capture.firstIndex).toBe(6084);
+    expect([...capture.samples.keys()]).toEqual([1, 3]);
+  });
+
+  it("keeps the phase continuous across a frequency change", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 3 });
+    at(3250); // A quarter cycle at 1 kHz: the peak.
+    engine.setGenerator(1, { frequency: 2000 });
+    at(19_000);
+    const capture = latest(engine);
+    expect(capture.firstIndex).toBe(8250);
+    channel(capture, 1).forEach((value, at) => {
+      const index = capture.firstIndex + at;
+      const phase = 0.25 + (index - 3250) * 0.002;
+      expect(value).toBeCloseTo(Math.sin(2 * Math.PI * phase), 6);
+    });
+  });
+
+  it("freezes exactly one capture on Single, reading the one before until it completes", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 0.5 });
+    at(11_000);
+    const before = latest(engine);
+    engine.single(); // Its capture collects from 11000: time zero at 16084.
+    at(21_000);
+    expect(engine.runState()).toBe("Armed-single");
+    expect(engine.latestCapture()).toBe(before);
+    at(22_000);
+    const frozen = latest(engine);
+    expect(frozen.firstIndex).toBe(11_084);
+    expect(engine.runState()).toBe("Stopped");
+    at(90_000);
+    expect(engine.latestCapture()).toBe(frozen);
+  });
+
+  it("starts a Single over when armed again", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 0.5 });
+    engine.single();
+    at(3000);
+    engine.single();
+    at(14_000);
+    expect(latest(engine).firstIndex).toBe(3084);
+  });
+
+  it("keeps the latest capture while Stopped, and Run starts a new one", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 0.5 });
+    at(11_000);
+    const kept = latest(engine);
+    engine.stop();
+    at(60_000);
+    expect(engine.runState()).toBe("Stopped");
+    expect(engine.latestCapture()).toBe(kept);
+    engine.run();
+    at(71_000);
+    expect(engine.runState()).toBe("Running");
+    expect(latest(engine).firstIndex).toBe(60_084);
+  });
+
+  it("keeps an armed Single's capture in progress on Run", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 0.5 });
+    engine.single();
+    at(3000);
+    engine.single(); // Collecting from 3000; starting over at 6000 would place it at 6084.
+    at(6000);
+    engine.run();
+    at(14_000);
+    expect(latest(engine).firstIndex).toBe(3084);
+    at(24_000);
+    expect(latest(engine).firstIndex).toBe(13_084);
+  });
+
+  it("shows a glitch in the capture that covers its index, clipped to the input range", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 0.5 }); // The capture covers 84 to 10083.
+    engine.setEnabled(2, true);
+    engine.setGenerator(2, { function: "DC" });
+    at(6000);
+    engine.injectGlitch(2, 1.5, 20);
+    at(7000);
+    engine.injectGlitch(2, 10, 1); // Beyond the 4 V input range.
+    at(8000);
+    engine.injectGlitch(2); // The engine's defaults: 2 V for one sample.
+    at(11_000);
+    const capture = latest(engine);
+    expect(capture.firstIndex).toBe(84);
+    const raised = [...channel(capture, 2).entries()]
+      .filter(([, value]) => value !== 0)
+      .map(([at, value]) => [capture.firstIndex + at, value]);
+    expect(raised).toEqual([
+      ...Array.from({ length: 20 }, (_, n) => [6000 + n, 1.5]),
+      [7000, 4],
+      [8000, 2],
+    ]);
+  });
+
+  it("gives the same samples from the same seed, and other noise from another", () => {
+    const take = (seed: number) => {
+      const { engine, at } = startEngine(seed);
+      engine.setGenerator(1, { noise: 0.2 });
+      at(16_000);
+      return latest(engine);
+    };
+    expect(take(9)).toEqual(take(9));
+    expect(channel(take(9), 1)).not.toEqual(channel(take(10), 1));
+  });
+
+  it("skips the samples beyond its catch-up limit, so its clock runs behind", () => {
+    const { engine, at } = startEngine();
+    engine.setTrigger({ level: 3 });
+    engine.stop();
+    at(3_600_000_000); // An hour away, as in a background tab.
+    engine.single();
+    at(3_600_015_000);
+    expect(latest(engine).firstIndex).toBe(MOST_SAMPLES_PER_CALL + 5000);
+  });
+
+  it("paces itself by the browser's clock by default", () => {
+    const engine = new SimulatedEngine();
+    expect(engine.runState()).toBe("Running");
+    expect(engine.latestCapture()).toBeNull();
+  });
+});
+
+function latest(engine: SimulatedEngine): Capture {
+  const capture = engine.latestCapture();
+  if (capture === null) throw new Error("no capture yet");
+  return capture;
+}
+
+function channel(capture: Capture, n: ChannelNumber): Float32Array {
+  const samples = capture.samples.get(n);
+  if (samples === undefined) throw new Error(`CH${String(n)} is not in the capture`);
+  return samples;
+}
