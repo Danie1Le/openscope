@@ -5,6 +5,7 @@ import { ScpiError } from "../scpi/errors";
 import { text } from "../scpi/reply";
 import type { ScpiSocket, WebSocketLike } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
+import { glitchAt } from "../test/glitch";
 import { command, CommandTree } from "./commandTree";
 import { simulatedCommands } from "./commands";
 import { SimulatedEngine } from "./engine";
@@ -23,6 +24,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -192,7 +194,8 @@ describe("simulatedOpener", () => {
 });
 
 describe("a LiveDisplay on a Simulated engine", () => {
-  it("connects through the real ScpiSocket and draws frames of four channels", async () => {
+  /** A LiveDisplay on the tree, what it drew, and the animation frames it waits on. */
+  function simulatedDisplay() {
     const drawn: (readonly Waveform[])[] = [];
     const animationFrames: ((time: number) => void)[] = [];
     const live = new LiveDisplay({
@@ -203,6 +206,11 @@ describe("a LiveDisplay on a Simulated engine", () => {
       handshakeSamples: 4,
       retryDelayMs: 1,
     });
+    return { live, drawn, animationFrames };
+  }
+
+  it("connects through the real ScpiSocket and draws frames of four channels", async () => {
+    const { live, drawn, animationFrames } = simulatedDisplay();
     await settled(live.connect("demo"));
     expect(live.state).toMatchObject({ connection: "connected", message: null });
 
@@ -249,4 +257,36 @@ describe("a LiveDisplay on a Simulated engine", () => {
     expect(live.metrics().frames).toBe(1);
     live.disconnect();
   });
+
+  /**
+   * Makes every timer wait at least `floorMs`, as a browser clamps nested timers to 4 ms: each
+   * SimulatedSocket task then costs what it costs on the page, with the frame loop running.
+   */
+  function clampTimers(floorMs: number): void {
+    const fake = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms = 0) =>
+      fake(callback, Math.max(ms, floorMs)),
+    );
+  }
+
+  it.each([0, 4])(
+    "freezes a capture whose CH2 holds the whole 1.5 V, 20-sample glitch it catches, timers clamped to %i ms",
+    async (floorMs) => {
+      clampTimers(floorMs);
+      const { live } = simulatedDisplay();
+      await settled(live.connect("demo"));
+      // The demo's trigger channel: at 500 Hz the Single waits longest for its trigger event.
+      await settled(live.command("SOUR1:FREQ 500"));
+      await settled(live.setChannel(2, true));
+      await settled(live.catchGlitch());
+      await vi.advanceTimersByTimeAsync(30); // Room for the Single's capture to complete.
+      expect(live.state.message).toBeNull();
+      expect(engine.runState()).toBe("Stopped");
+      const capture = engine.latestCapture();
+      expect(glitchAt(capture?.samples.get(2) ?? [])).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(30);
+      expect(engine.latestCapture()).toBe(capture); // Frozen: Stopped after the Single.
+      live.disconnect();
+    },
+  );
 });

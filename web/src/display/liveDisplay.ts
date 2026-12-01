@@ -20,6 +20,14 @@ import {
 /** End-to-end delays kept for the percentiles: about 15 s at 60 frames per second. */
 export const DELAYS_KEPT = 1000;
 
+/** The glitch "Catch a glitch" injects: `volts` added to `samples` samples of `channel` (#103). */
+export const GLITCH = { channel: 2, volts: 1.5, samples: 20 } as const;
+/**
+ * How long "Catch a glitch" waits after sending its Single before injecting the glitch. A glitch
+ * 2 to 10 ms after it lands inside the Single's capture (ADR 0005).
+ */
+const GLITCH_DELAY_MS = 5;
+
 /** What the page shows about the connection and the channels; it changes with each event. */
 export interface DisplayState {
   /** "connecting" covers opening the WebSocket and the clock handshake. */
@@ -101,6 +109,10 @@ export class LiveDisplay {
   #clock: ClockOffset | null = null;
   /** The newest frame read and not yet drawn. */
   #pending: Frame | null = null;
+  /** The frame line last sent, answered or not: once it settles, the socket is idle. */
+  #frameLine: Promise<unknown> = Promise.resolve();
+  /** Settles when the newest "Catch a glitch" ends; the frame loop sends no line until then. */
+  #catching: Promise<void> | null = null;
   #frames = 0;
   #errorFrames = 0;
   #framesPerSecond = 0;
@@ -189,6 +201,37 @@ export class LiveDisplay {
     return this.command("SING");
   }
 
+  /**
+   * "Catch a glitch": arms a Single, then injects GLITCH on a line of its own GLITCH_DELAY_MS
+   * after the Single was sent, so the Single's frozen capture shows the spike. Sent on one line
+   * with the Single, the glitch would come before the capture starts (ADR 0005).
+   *
+   * What places the glitch is the time between the two lines reaching the engine, so the wait
+   * counts from the Single's send: its answer comes a varying time later (~4 ms a line on the
+   * Simulated engine, the browser's clamp on nested timers). For the same reason no frame line
+   * goes out from the Single until the glitch line has: either line would queue behind it, and
+   * on the Simulated engine that pushed the glitch past the capture (#103).
+   */
+  catchGlitch(): Promise<void> {
+    const catching = this.#catchGlitch().finally(() => {
+      if (this.#catching === catching) this.#catching = null;
+    });
+    this.#catching = catching;
+    return catching;
+  }
+
+  async #catchGlitch(): Promise<void> {
+    const generation = this.#generation;
+    await this.#frameLine.catch(() => undefined); // The socket is idle: the Single goes out now.
+    const waited = delay(GLITCH_DELAY_MS);
+    await this.single();
+    await waited;
+    // Never into another connection's engine, which armed no Single.
+    if (generation !== this.#generation) return;
+    const { channel, volts, samples } = GLITCH;
+    await this.command(`SOUR${String(channel)}:FAUL GLIT,${String(volts)},${String(samples)}`);
+  }
+
   /** Enables or disables `channel`; the next frames report and read it. */
   setChannel(channel: ChannelNumber, on: boolean): Promise<void> {
     return this.command(`CHAN${String(channel)}:DISP ${on ? "ON" : "OFF"}`);
@@ -209,9 +252,12 @@ export class LiveDisplay {
   /** Reads frames one line at a time, keeping the newest for the next animation frame. */
   async #read(socket: ScpiSocket, generation: number): Promise<void> {
     while (generation === this.#generation) {
+      while (this.#catching !== null) await this.#catching;
       const channels = CHANNELS.filter((channel) => this.#state.enabled[channel - 1]);
       try {
-        const { reply } = await socket.query(frameLine(channels));
+        const query = socket.query(frameLine(channels));
+        this.#frameLine = query;
+        const { reply } = await query;
         const frame = parseFrame(reply, channels);
         if (generation !== this.#generation) return;
         if (frame === null) continue; // Read from two captures: the next frame reads again.
@@ -230,7 +276,7 @@ export class LiveDisplay {
         this.#errorFrames += 1;
         const enabled = error.reply === null ? null : readChannelStates(error.reply);
         this.#update({ frameError: error.message, ...(enabled === null ? {} : { enabled }) });
-        await new Promise((resolve) => setTimeout(resolve, this.#retryDelayMs));
+        await delay(this.#retryDelayMs);
       }
     }
   }
@@ -273,4 +319,9 @@ export class LiveDisplay {
     this.#state = { ...this.#state, ...change };
     this.onChange?.(this.#state);
   }
+}
+
+/** Resolves after `ms` milliseconds. */
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
