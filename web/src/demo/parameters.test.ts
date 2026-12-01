@@ -7,8 +7,10 @@ import {
   keyword,
   matchMnemonic,
   mnemonic,
+  NUMBER,
   OUT_OF_RANGE,
   optional,
+  TYPED,
 } from "./parameters";
 import {
   DATA_OUT_OF_RANGE,
@@ -83,6 +85,12 @@ describe("decimal", () => {
     ["a unit after a space", "1 V", INVALID_SUFFIX],
     ["a unit after a tab", "1\tV", INVALID_SUFFIX],
     ["a unit after a NUL", "1\0V", INVALID_SUFFIX],
+    ["a unit after a vertical tab", "1\vV", INVALID_SUFFIX],
+    ["a unit after a form feed", "1\fV", INVALID_SUFFIX],
+    ["a unit after a carriage return", "1\rV", INVALID_SUFFIX],
+    ["a unit after the last white space byte", "1\x1fV", INVALID_SUFFIX],
+    ["a unit after a newline", "1\nV", DATA_TYPE_ERROR],
+    ["a unit after the first byte past white space", "1!V", DATA_TYPE_ERROR],
     ["an E without digits", "1E", INVALID_SUFFIX],
     ["a keyword", "MIN", DATA_TYPE_ERROR],
     ["a non-decimal number", "#H1F", DATA_TYPE_ERROR],
@@ -115,6 +123,7 @@ describe("boolean", () => {
     ["a number with a unit", "1V", INVALID_SUFFIX],
     ["a number beyond a double", "1E999", DATA_OUT_OF_RANGE],
     ["a string", '"ON"', DATA_TYPE_ERROR],
+    ["OFF with the ff ligature", "O\uFB00", DATA_TYPE_ERROR],
     ["nothing sent", undefined, MISSING_PARAMETER],
   ])("reports %s", (_, text, error) => {
     expect(boolean(text)).toBe(error);
@@ -138,6 +147,13 @@ describe("keyword", () => {
     ["nothing sent", undefined, MISSING_PARAMETER],
   ])("reports %s", (_, text, error) => {
     expect(shape(text)).toBe(error);
+  });
+});
+
+describe("keyword choices", () => {
+  it("refuses a choice that takes a suffix range, which only channel does", () => {
+    expect(() => keyword({ "CHANnel<1-4>": "C" })).toThrow(RangeError);
+    expect(() => keyword({ SINusoid: "SIN", "CHANnel<1-4>": "C" })).toThrow(RangeError);
   });
 });
 
@@ -186,5 +202,62 @@ describe("convert", () => {
     expect(convert(["NOPE", "500"], fault)).toBe(ILLEGAL_PARAMETER_VALUE);
     expect(convert(["GLIT", "500", "NOPE"], fault)).toBe(DATA_OUT_OF_RANGE);
     expect(convert(["GLIT", "1", "10"], fault)).toBe(DATA_OUT_OF_RANGE);
+  });
+});
+
+describe("TYPED and NUMBER", () => {
+  const groups = (re: RegExp, text: string) => re.exec(text)?.slice(1) ?? null;
+
+  it.each([
+    ["a", ["a", ""]],
+    ["a1", ["a", "1"]],
+    ["CHAN2", ["CHAN", "2"]],
+    ["CHAN04", ["CHAN", "04"]],
+    ["a_1", ["a_", "1"]],
+    ["a1b22", ["a1b", "22"]],
+    ["a_", ["a_", ""]],
+    ["_a", null],
+    ["1a", null],
+    ["", null],
+    ["a-", null],
+    ["a1!", null],
+    ["a\n", null],
+    ["O\uFB00", null],
+  ])("reads the mnemonic %j as %j", (text, expected) => {
+    expect(groups(TYPED, text)).toEqual(expected);
+  });
+
+  it.each([
+    ["5", ["5", ""]],
+    ["+5.", ["+5.", ""]],
+    ["-.5", ["-.5", ""]],
+    ["1.5E+3", ["1.5E+3", ""]],
+    ["1e5V", ["1e5", "V"]],
+    ["1E", ["1", "E"]],
+    ["1 \t\0kHz", ["1", "kHz"]],
+    ["1.2.3", null],
+    ["1E5E5", null],
+    [".", null],
+    ["E5", null],
+    ["", null],
+    ["1\n", null],
+    ["1!", null],
+  ])("reads the number %j as %j", (text, expected) => {
+    expect(groups(NUMBER, text)).toEqual(expected);
+  });
+
+  const SIZE = 64 * 1024;
+  const slow = [
+    "a" + "1".repeat(SIZE) + "!",
+    "a1".repeat(SIZE / 2) + "!",
+    "1".repeat(SIZE / 2) + "E" + "1".repeat(SIZE / 2) + "!",
+    "1".repeat(SIZE / 2) + "." + "1".repeat(SIZE / 2) + "!",
+  ];
+
+  it.each(slow)("rejects a 64 KiB non-match in well under 50 ms: case %#", (text) => {
+    const start = performance.now();
+    for (const rule of [boolean, decimal(0, 1), keyword({ RAMP: 1 }), channel]) rule(text);
+    expect(matchMnemonic(mnemonic("CHANnel<1-4>"), text)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });
