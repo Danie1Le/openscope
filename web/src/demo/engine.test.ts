@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CHANNELS, type ChannelNumber } from "../scope/frame";
+import { startEngine } from "../test/testEngine";
 import { type Capture, MOST_SAMPLES_PER_CALL, SimulatedEngine } from "./engine";
-import { SAMPLE_RATE } from "./generator";
 
 /**
  * At the trigger level 0.5 V, the 1 kHz *RST sine first rises through it at index 84
@@ -9,21 +9,6 @@ import { SAMPLE_RATE } from "./generator";
  * s places time zero at the first of those at or after s + 5000.
  */
 const FIRST_RISE = 84;
-
-/**
- * A Simulated engine on a fake clock, and `at(index)` to move that clock to sample index `index`.
- * The engine catches up when it is next called.
- */
-function startEngine(seed = 1) {
-  let now = 0;
-  const engine = new SimulatedEngine({ seed, now: () => now });
-  return {
-    engine,
-    at: (index: number) => {
-      now = index / (SAMPLE_RATE / 1000);
-    },
-  };
-}
 
 describe("SimulatedEngine", () => {
   it("takes an untriggered capture every record length plus pre-trigger samples", () => {
