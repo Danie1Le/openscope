@@ -1,16 +1,20 @@
 /**
  * The live display against the real engine (#91): it connects over WebSocket, draws frames of
  * every channel, and reports the frame rate and end-to-end delay it measured, which this test
- * writes to a JSON file for the CI job summary and docs/benchmarks.md.
+ * writes to a JSON file for the CI job summary and docs/benchmarks.md. Then "Catch a glitch" must
+ * freeze a capture that holds its spike (#103).
  */
 import { writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { PREVIEW_ORIGIN } from "../preview";
 import type { DisplayMetrics } from "../src/display/liveDisplay";
+import { glitchAt } from "../src/test/glitch";
 import { type Engine, query, startEngine, STOP_PATIENCE_MS } from "./engine";
 import {
   allChannelsOn,
   CHANNEL_SWITCHES,
+  frozenGlitchAt,
+  GLITCH_QUERY,
   keepMeasuring,
   periodCounts,
   replyOrError,
@@ -26,6 +30,14 @@ const PERIOD = { minMs: 30_000, capMs: 120_000 };
 const POLL_MS = 1_000;
 /** The most the wall clock may move against the monotonic clock in the period, in ms. */
 const MAX_CLOCK_STEP_MS = 5;
+/** How long the glitch's capture must stay the latest: ten 10 ms captures, were it Running. */
+const FROZEN_FOR_MS = 100;
+
+/** The most presses of "Catch a glitch" before the test gives up: each is an independent catch. */
+const MAX_PRESSES = 3;
+/** How long one press waits for its spike, and how often it looks; the capture is final once it ends. */
+const PRESS_WAIT_MS = 1_500;
+const PRESS_POLL_MS = 250;
 
 test.setTimeout(PERIOD.capMs + POLL_MS + 90_000);
 
@@ -117,10 +129,13 @@ test("draws live frames of every channel and measures frame rate and delay", asy
     roundTripMs: end.roundTripMs,
     engineLive: events.filter((event) => event.event === "live").at(-1) ?? null,
   };
-  writeFileSync(
-    process.env.E2E_RESULTS_PATH ?? "e2e-results.json",
-    JSON.stringify(results, null, 2) + "\n",
-  );
+  const writeResults = (extra: object) => {
+    writeFileSync(
+      process.env.E2E_RESULTS_PATH ?? "e2e-results.json",
+      JSON.stringify({ ...results, ...extra }, null, 2) + "\n",
+    );
+  };
+  writeResults({});
 
   // The engine stamps with the wall clock and the page counts on from it with its monotonic clock,
   // aligned once at connect; a wall-clock step or slew in the period (NTP, a VM resync) would land
@@ -142,4 +157,29 @@ test("draws live frames of every channel and measures frame rate and delay", asy
     expect(value).toBeGreaterThanOrEqual(0);
   }
   expect(Number.isFinite(end.clockOffsetMs)).toBe(true);
+
+  // Catch a glitch (#103, ADR 0005), after the measurements so it changes none of them: the
+  // Single's capture holds the whole spike on CH2, and stays the latest capture once Stopped.
+  // Each press is its own catch: the glitch must land 2 to 10 ms into the Single, which a busy
+  // runner can miss, so a press that finds no spike in its short wait is followed by another.
+  const glitch = async () => glitchAt((await query(tcpPort, GLITCH_QUERY)).split(",").map(Number));
+  let presses = 0;
+  let caughtAt: number | null = null;
+  while (caughtAt === null && presses < MAX_PRESSES) {
+    presses += 1;
+    await page.getByRole("button", { name: "Catch a glitch" }).click();
+    const pressed = performance.now();
+    caughtAt = await glitch();
+    while (caughtAt === null && performance.now() - pressed < PRESS_WAIT_MS) {
+      await page.waitForTimeout(PRESS_POLL_MS);
+      caughtAt = await glitch();
+    }
+  }
+  writeResults({ glitchPresses: presses, glitchCaught: caughtAt !== null });
+  expect(
+    caughtAt,
+    `a capture holding the glitch on CH2 within ${String(MAX_PRESSES)} presses`,
+  ).not.toBeNull();
+  await page.waitForTimeout(FROZEN_FOR_MS);
+  frozenGlitchAt(caughtAt, await glitch());
 });

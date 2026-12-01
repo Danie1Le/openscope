@@ -238,6 +238,7 @@ Every one of the 40 results (10 measurements on 4 channels) has the same status 
 - a delay that is not finite or below 0, or a clock offset that is not finite;
 - settings read back without every channel on;
 - the wall clock moving more than 5 ms against the monotonic clock (see Clock steps below);
+- "Catch a glitch", pressed after the measurement, not freezing a capture whose CH2 holds the whole 1.5 V, 20-sample spike (read over TCP as ASCII, polled for up to 10 s, then read again 100 ms later);
 - the engine not exiting with status 0 (a crash shows as its signal).
 
 ```sh
