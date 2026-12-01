@@ -254,7 +254,7 @@ describe("TYPED and NUMBER", () => {
     "1".repeat(SIZE / 2) + "." + "1".repeat(SIZE / 2) + "!",
   ];
 
-  // A generous absolute limit, not a tight one: the old quadratic regexes took about 3.5 s on
+  // A generous absolute limit, not a tight one: the old quadratic regexes took 9-25 s (15 s for TYPED) on
   // 64 KiB, linear ones take tens of ms, so 1 s separates them even on a slow, loaded machine.
   it.each(slow)("rejects a 64 KiB non-match in linear time (under 1 s): case %#", (text) => {
     const start = performance.now();
