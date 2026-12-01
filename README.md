@@ -4,10 +4,9 @@
 
 OpenScope is a software oscilloscope engine in C++20. It samples simulated signals, triggers them into captures, measures the captures, and exposes all of it to scripts over SCPI.
 
-<p align="center">
-  <a href="docs/media/openscope-web.mp4"><img src="docs/media/openscope-web.gif" width="800" alt="The live web display in 22 seconds: four channels drawn from the real engine, the pipeline from the C++20 engine over SCPI on WebSocket to React, 60 fps, a 1.48 ms median delay and two 1-hour soaks with nothing dropped. Select it for the MP4 with sound."></a>
-</p>
-<p align="center"><sub>22 seconds. The display was filmed against the release engine built from <code>main</code>. The numbers come from CI and are in <a href="docs/benchmarks.md">docs/benchmarks.md</a>. Select it for the <a href="docs/media/openscope-web.mp4">MP4 with sound</a>.</sub></p>
+https://github.com/user-attachments/assets/989744d1-c07c-4d35-92da-09005bb9972b
+
+22 seconds. The display was filmed against the release engine built from `main`. The numbers come from CI and are in [docs/benchmarks.md](docs/benchmarks.md). Also as an [MP4 with sound](docs/media/openscope-web.mp4) in the repo.
 
 A live [web display](#web-display) draws the channels in a browser, driving the engine with SCPI over WebSocket as [ADR 0001](docs/adr/0001-ui-speaks-scpi-over-websocket.md) describes. Observability is a planned follow-up and not part of v1.
 
@@ -61,10 +60,9 @@ CXX=clang++-18 cmake --fresh --preset debug -DCMAKE_CXX_CLANG_TIDY=clang-tidy-18
 
 `openscope-engine` runs the instrument live and serves SCPI over TCP, and over WebSocket when given `--ws-port`, until Ctrl+C or SIGTERM. At `*RST` the instrument has 4 channels on a 1 MS/s sample clock. The debug, release, asan, tsan and coverage presets build the engine into `build/<preset>/src/`.
 
-<p align="center">
-  <a href="docs/media/openscope.mp4"><img src="docs/media/openscope.gif" width="800" alt="OpenScope in 21 seconds: a SCPI session over TCP, a glitch caught by the trigger, measurements, an FFT and the test counts. Select it for the MP4 with sound."></a>
-</p>
-<p align="center"><sub>21 seconds. Every command, reply, waveform and spectrum in it came from the real engine. Select it for the <a href="docs/media/openscope.mp4">MP4 with sound</a>.</sub></p>
+https://github.com/user-attachments/assets/98f5f245-e914-4983-b7dc-6d78ca065644
+
+21 seconds. Every command, reply, waveform and spectrum in it came from the real engine. Also as an [MP4 with sound](docs/media/openscope.mp4) in the repo.
 
 ```sh
 build/release/src/openscope-engine                  # 127.0.0.1:5025
