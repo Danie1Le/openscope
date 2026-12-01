@@ -9,11 +9,13 @@ export type GeneratorFunction = "SIN" | "SQU" | "TRI" | "RAMP" | "DC" | "NOIS";
 
 /** What a Generator is set to produce (`SOURce<n>:...`). */
 export interface GeneratorSettings {
+  /** `SOURce<n>:FUNCtion`. */
   readonly function: GeneratorFunction;
   /** Hertz; DC and NOISe ignore it. */
   readonly frequency: number;
   /** Volts peak to peak: the signal swings from offset - amplitude/2 to offset + amplitude/2. */
   readonly amplitude: number;
+  /** Volts added to the whole signal. */
   readonly offset: number;
   /** RMS volts of Gaussian noise added to the signal. */
   readonly noise: number;
@@ -49,7 +51,6 @@ export class Generator {
   #anchorIndex = 0;
   #anchorPhase = 0;
   #cyclesPerSample = cyclesPerSample(DEFAULT_GENERATOR.frequency);
-  /** In injection order. */
   #glitches: Glitch[] = [];
 
   /** A Generator at the `*RST` settings with phase zero at sample index 0. */
@@ -60,6 +61,7 @@ export class Generator {
     this.#angleKey = key(3);
   }
 
+  /** What it produces, as the last configure call set it. */
   get settings(): GeneratorSettings {
     return this.#settings;
   }
@@ -80,17 +82,14 @@ export class Generator {
 
   /** The sample at `index`, in volts, before the channel clips it. */
   sample(index: number): number {
-    const settings = this.#settings;
-    const peak = settings.amplitude / 2;
-    let volts = settings.offset;
-    if (settings.function === "NOIS") {
-      volts += peak * (2 * uniform(this.#noiseKey, index) - 1);
+    const { function: func, amplitude, offset, noise } = this.#settings;
+    let volts = offset;
+    if (func === "NOIS") {
+      volts += (amplitude / 2) * (2 * uniform(this.#noiseKey, index) - 1);
     } else {
-      volts += peak * shape(settings.function, this.#phaseAt(index));
+      volts += (amplitude / 2) * shape(func, this.#phaseAt(index));
     }
-    if (settings.noise > 0) {
-      volts += settings.noise * gaussian(this.#radiusKey, this.#angleKey, index);
-    }
+    if (noise > 0) volts += noise * gaussian(this.#radiusKey, this.#angleKey, index);
     for (const { start, duration, magnitude } of this.#glitches) {
       if (index >= start && index < start + duration) volts += magnitude;
     }
@@ -147,7 +146,8 @@ function shape(func: GeneratorFunction, phase: number): number {
       return phase < 0.75 ? 2 - 4 * phase : 4 * phase - 4;
     case "RAMP":
       return 2 * phase - 1;
-    default:
-      return 0; // DC is the offset alone; NOISe never gets here.
+    case "DC":
+    case "NOIS":
+      return 0; // DC is the offset alone; sample() makes NOISe.
   }
 }

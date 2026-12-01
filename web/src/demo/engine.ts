@@ -7,9 +7,9 @@ import { CHANNELS, type ChannelNumber, type Preamble } from "../scope/frame";
 import { Generator, type GeneratorSettings, SAMPLE_RATE } from "./generator";
 
 /** Sample indexes per capture, the `*RST` `ACQ:POIN`. */
-export const RECORD_LENGTH = 10_000;
+const RECORD_LENGTH = 10_000;
 /** The time-zero sample at the 50 % trigger position: round(0.5 x (10000 - 1)). */
-export const PRE_TRIGGER = 5000;
+const PRE_TRIGGER = 5000;
 /** Every channel's `*RST` vertical scale in volts per division (its offset is 0 V). */
 const SCALE = 1;
 /** The input range is the offset plus or minus four divisions; samples beyond it are clipped. */
@@ -61,7 +61,7 @@ export class SimulatedEngine {
   /** Its first sample index, once a trigger event has placed it. */
   #placedAt: number | null = null;
   /** True once the trigger channel has passed the band below the level since the last event. */
-  #armed = false;
+  #pastBand = false;
 
   /** `seed` seeds the noise; `now` reads a monotonic clock in milliseconds. */
   constructor({ seed = 1, now = () => performance.now() } = {}) {
@@ -71,6 +71,7 @@ export class SimulatedEngine {
     this.#generators = CHANNELS.map((n) => new Generator(seed * CHANNELS.length + n - 1));
   }
 
+  /** The run state, after catching up with the clock. */
   runState(): RunState {
     this.#catchUp();
     return this.#runState;
@@ -82,6 +83,7 @@ export class SimulatedEngine {
     return this.#latest;
   }
 
+  /** `CHANnel<n>:DISPlay?`. */
   isEnabled(channel: ChannelNumber): boolean {
     return this.#enabled[channel - 1] ?? false;
   }
@@ -99,6 +101,7 @@ export class SimulatedEngine {
     generator.configure({ ...generator.settings, ...change }, this.#index);
   }
 
+  /** `TRIGger:SOURce` and `TRIGger:LEVel`. */
   setTrigger(change: Partial<TriggerSettings>): void {
     this.#settingChanged();
     this.#trigger = { ...this.#trigger, ...change };
@@ -144,7 +147,7 @@ export class SimulatedEngine {
   #discard(): void {
     this.#collectingFrom = null;
     this.#placedAt = null;
-    this.#armed = false;
+    this.#pastBand = false;
   }
 
   /** Takes the samples the clock has released since the last call. */
@@ -190,9 +193,9 @@ export class SimulatedEngine {
   #fires(index: number): boolean {
     const volts = this.#clipped(this.#trigger.source, index);
     if (volts <= Math.fround(this.#trigger.level - HYSTERESIS)) {
-      this.#armed = true;
-    } else if (this.#armed && volts >= Math.fround(this.#trigger.level)) {
-      this.#armed = false;
+      this.#pastBand = true;
+    } else if (this.#pastBand && volts >= Math.fround(this.#trigger.level)) {
+      this.#pastBand = false;
       return true;
     }
     return false;

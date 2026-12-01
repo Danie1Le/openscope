@@ -1,9 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_GENERATOR, Generator, type GeneratorFunction } from "./generator";
+import {
+  DEFAULT_GENERATOR,
+  Generator,
+  type GeneratorFunction,
+  type GeneratorSettings,
+} from "./generator";
+
+/** A Generator of `seed` with `change` from the *RST settings applied at sample index 0. */
+function configured(change: Partial<GeneratorSettings>, seed = 1): Generator {
+  const generator = new Generator(seed);
+  generator.configure({ ...DEFAULT_GENERATOR, ...change }, 0);
+  return generator;
+}
 
 /** The Generator's samples at `indexes`. */
 function samplesAt(generator: Generator, indexes: readonly number[]): number[] {
   return indexes.map((index) => generator.sample(index));
+}
+
+/** Checks each of `values` against the same place in `expected`, to `digits` decimal places. */
+function expectClose(values: readonly number[], expected: readonly number[], digits = 12): void {
+  expect(values).toHaveLength(expected.length);
+  values.forEach((value, at) => {
+    expect(value).toBeCloseTo(expected[at] ?? NaN, digits);
+  });
 }
 
 describe("Generator", () => {
@@ -18,10 +38,7 @@ describe("Generator", () => {
       noise: 0,
     });
     const values = samplesAt(new Generator(1), [0, 125, 250, 500, 750, 1000]);
-    const expected = [0, Math.SQRT1_2, 1, 0, -1, 0];
-    values.forEach((value, at) => {
-      expect(value).toBeCloseTo(expected[at] ?? NaN, 12);
-    });
+    expectClose(values, [0, Math.SQRT1_2, 1, 0, -1, 0]);
   });
 
   // 4 V peak to peak (A = 2 V) on a 1 V offset; a 1 kHz cycle is 1000 samples.
@@ -46,11 +63,8 @@ describe("Generator", () => {
     ["RAMP", [-1, -0.5, 0, 0.996, 1, 1.5, 2, 2.996, -1]],
     ["DC", [1, 1, 1, 1, 1, 1, 1, 1, 1]],
   ])("makes the %s shape at known phases", (func, expected) => {
-    const generator = new Generator(1);
-    generator.configure({ ...DEFAULT_GENERATOR, function: func, amplitude: 4, offset: 1 }, 0);
-    samplesAt(generator, PHASES).forEach((value, at) => {
-      expect(value).toBeCloseTo(expected[at] ?? NaN, 9);
-    });
+    const generator = configured({ function: func, amplitude: 4, offset: 1 });
+    expectClose(samplesAt(generator, PHASES), expected);
   });
 
   it("keeps the phase continuous across a frequency change", () => {
@@ -58,16 +72,11 @@ describe("Generator", () => {
     // A quarter cycle at 1 kHz reaches the peak at index 250; from there 2 kHz takes 125
     // samples a quarter cycle. Restarting the phase at the new rate would put 375 at -1.
     generator.configure({ ...DEFAULT_GENERATOR, frequency: 2000 }, 250);
-    const values = samplesAt(generator, [250, 375, 500, 625]);
-    [1, 0, -1, 0].forEach((expected, at) => {
-      expect(values[at]).toBeCloseTo(expected, 12);
-    });
+    expectClose(samplesAt(generator, [250, 375, 500, 625]), [1, 0, -1, 0]);
   });
 
   it("makes NOISe uniform from -A to +A on the offset, independent from sample to sample", () => {
-    const generator = new Generator(7);
-    generator.configure({ ...DEFAULT_GENERATOR, function: "NOIS", offset: 1 }, 0);
-    const values = samplesAt(generator, indexes(20_000));
+    const values = samplesAt(configured({ function: "NOIS", offset: 1 }, 7), indexes(20_000));
     expect(Math.min(...values)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...values)).toBeLessThan(2);
     expect(mean(values)).toBeCloseTo(1, 1);
@@ -77,12 +86,8 @@ describe("Generator", () => {
   });
 
   it("adds Gaussian noise of the set RMS, the same from the same seed", () => {
-    const noisy = { ...DEFAULT_GENERATOR, function: "DC", noise: 0.5 } as const;
-    const take = (seed: number) => {
-      const generator = new Generator(seed);
-      generator.configure(noisy, 0);
-      return samplesAt(generator, indexes(10_000));
-    };
+    const take = (seed: number) =>
+      samplesAt(configured({ function: "DC", noise: 0.5 }, seed), indexes(10_000));
     const values = take(3);
     expect(rms(values)).toBeCloseTo(0.5, 2);
     expect(mean(values)).toBeCloseTo(0, 1);
@@ -95,19 +100,15 @@ describe("Generator", () => {
   });
 
   it("adds a glitch's magnitude over its duration, after the function, offset and noise", () => {
-    const settings = { ...DEFAULT_GENERATOR, offset: 0.25, noise: 0.1 };
-    const clean = new Generator(5);
-    clean.configure(settings, 0);
-    const glitched = new Generator(5);
-    glitched.configure(settings, 0);
+    const settings = { offset: 0.25, noise: 0.1 };
+    const clean = configured(settings, 5);
+    const glitched = configured(settings, 5);
     glitched.inject({ start: 100, duration: 20, magnitude: 1.5 }, 0);
     glitched.inject({ start: 110, duration: 1, magnitude: -0.5 }, 0);
     const added = [99, 100, 109, 110, 111, 119, 120].map(
       (index) => glitched.sample(index) - clean.sample(index),
     );
-    [0, 1.5, 1.5, 1, 1.5, 1.5, 0].forEach((expected, at) => {
-      expect(added[at]).toBeCloseTo(expected, 12);
-    });
+    expectClose(added, [0, 1.5, 1.5, 1, 1.5, 1.5, 0]);
   });
 
   it("forgets the glitches that ended before the index it is told to keep from", () => {
