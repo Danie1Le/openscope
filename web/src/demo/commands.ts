@@ -126,7 +126,7 @@ export function simulatedCommands(engine: SimulatedEngine, now: () => number): C
   ];
 }
 
-/** The channel a `CHANnel<1-4>` or `SOURce<1-4>` header names; 1 for a header without one. */
+/** The channel a `CHANnel<1-4>` or `SOURce<1-4>` header names; only such headers read it. */
 function channelOf(suffixes: readonly number[]): ChannelNumber {
-  return (suffixes[0] ?? 1) as ChannelNumber;
+  return suffixes[0] as ChannelNumber;
 }
