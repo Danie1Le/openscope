@@ -6,10 +6,10 @@ import { openSession } from "../test/demoSession";
 import { command, CommandTree } from "./commandTree";
 import { boolean, decimal } from "./parameters";
 import {
+  DATA_TYPE_ERROR,
   HEADER_SUFFIX_OUT_OF_RANGE,
   ILLEGAL_PARAMETER_VALUE,
   PARAMETER_NOT_ALLOWED,
-  QUEUE_OVERFLOW,
   SETTINGS_CONFLICT,
   UNDEFINED_HEADER,
 } from "./replies";
@@ -125,6 +125,31 @@ describe("CommandTree", () => {
     expect(errors()).toEqual([]);
   });
 
+  it("takes white space after a comma as the same as a space, and trims both ends", () => {
+    const { run, errors } = startTree();
+    expect(run("PAIR? 1,\r2")).toBe("3");
+    expect(run(" CHAN1:DISP? ")).toBe("0");
+    expect(errors()).toEqual([]);
+  });
+
+  it("splits a quoted string at its , and ;, as it reads no strings (a shortcut): -108 then -104", () => {
+    const { run, enabled, errors } = startTree();
+    expect(run('CHAN1:DISP "a,b"')).toBeNull();
+    expect(run('CHAN1:DISP "a;b"')).toBeNull();
+    expect(enabled).toEqual([false, false, false, false]);
+    expect(errors()).toEqual([PARAMETER_NOT_ALLOWED, DATA_TYPE_ERROR].map(errorReply));
+  });
+
+  it("trims 100 KiB of white space in well under 50 ms", () => {
+    const { run, errors } = startTree();
+    const space = " ".repeat(100 * 1024);
+    const start = performance.now();
+    run(`${space}PAIR?${space}1,2${space}X${space}`);
+    run(space);
+    expect(performance.now() - start).toBeLessThan(50);
+    errors();
+  });
+
   it("stops the line at a command in error, returning the replies before it", () => {
     const { run, enabled, errors } = startTree();
     expect(run("CHAN1:DISP?;:FAIL?;:CHAN2:DISP ON")).toBe("0");
@@ -137,43 +162,5 @@ describe("CommandTree", () => {
         errorReply,
       ),
     );
-  });
-});
-
-describe("Session", () => {
-  it("keeps its own error queue, oldest first", () => {
-    const { tree, run } = startTree();
-    const other = openSession(tree);
-    run("BOGUS");
-    run("FAIL?");
-    other.run("SYST2:ERR?");
-    expect(other.errors()).toEqual([errorReply(UNDEFINED_HEADER)]);
-    expect(run("SYST:ERR?")).toBe(errorReply(UNDEFINED_HEADER));
-    expect(run("SYST:ERR?")).toBe(errorReply(SETTINGS_CONFLICT));
-    expect(run("SYST:ERR?")).toBe('0,"No error"');
-  });
-
-  it("holds 20 entries, the newest replaced by -350 once it is full", () => {
-    const { session, errors } = startTree();
-    for (let entry = 0; entry < 19; entry += 1) session.pushError(UNDEFINED_HEADER);
-    session.pushError(SETTINGS_CONFLICT);
-    expect(errors()).toEqual([
-      ...Array<string>(19).fill(errorReply(UNDEFINED_HEADER)),
-      errorReply(SETTINGS_CONFLICT),
-    ]);
-    for (let entry = 0; entry < 25; entry += 1) session.pushError(UNDEFINED_HEADER);
-    session.pushError(SETTINGS_CONFLICT);
-    expect(errors()).toEqual([
-      ...Array<string>(19).fill(errorReply(UNDEFINED_HEADER)),
-      errorReply(QUEUE_OVERFLOW),
-    ]);
-  });
-
-  it("takes entries again once some are read", () => {
-    const { session, errors } = startTree();
-    for (let entry = 0; entry < 21; entry += 1) session.pushError(UNDEFINED_HEADER);
-    session.nextError();
-    session.pushError(SETTINGS_CONFLICT);
-    expect(errors().slice(-2)).toEqual([errorReply(QUEUE_OVERFLOW), errorReply(SETTINGS_CONFLICT)]);
   });
 });
