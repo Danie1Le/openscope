@@ -3,6 +3,7 @@ import { DELAYS_KEPT, type DisplayMetrics } from "../src/display/liveDisplay";
 import {
   allChannelsOn,
   CHANNEL_SWITCHES,
+  GLITCH_QUERY,
   keepMeasuring,
   periodCounts,
   replyOrError,
@@ -86,6 +87,12 @@ describe("keepMeasuring", () => {
 
   it("stops at the cap even if kept delays still come from before the period", () => {
     expect(keepMeasuring(100, 120_000, period)).toBe(false);
+  });
+});
+
+describe("the glitch query", () => {
+  it("reads CH2 of the latest capture as ASCII", () => {
+    expect(GLITCH_QUERY).toBe(":WAV:FORM ASC;SOUR CHAN2;DATA?");
   });
 });
 

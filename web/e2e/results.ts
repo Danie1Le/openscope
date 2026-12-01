@@ -1,5 +1,5 @@
 /** What the end-to-end test sets, reads back and counts, apart from the browser and the engine. */
-import { DELAYS_KEPT, type DisplayMetrics } from "../src/display/liveDisplay";
+import { DELAYS_KEPT, type DisplayMetrics, GLITCH } from "../src/display/liveDisplay";
 import { CHANNELS } from "../src/scope/frame";
 
 /** The page's switches the test turns on: every channel but CH1, which `*RST` turns on. */
@@ -47,6 +47,9 @@ export function keepMeasuring(
   if (elapsedMs < period.minMs) return true;
   return delayFramesBeforePeriod > 0 && elapsedMs < period.capMs;
 }
+
+/** Reads the latest capture of the channel "Catch a glitch" puts its spike on, as ASCII. */
+export const GLITCH_QUERY = `:WAV:FORM ASC;SOUR CHAN${String(GLITCH.channel)};DATA?`;
 
 /** The reply, or `error: <message>` when there is none, to record before checking it. */
 export function replyOrError(reply: Promise<string>): Promise<string> {
