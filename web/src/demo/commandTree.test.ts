@@ -140,13 +140,15 @@ describe("CommandTree", () => {
     expect(errors()).toEqual([PARAMETER_NOT_ALLOWED, DATA_TYPE_ERROR].map(errorReply));
   });
 
-  it("trims 100 KiB of white space in well under 50 ms", () => {
+  // A generous absolute limit, not a tight one: the old quadratic trim took about 7.5 s on this
+  // input, a linear one takes tens of ms, so 1 s separates them even on a slow, loaded machine.
+  it("trims 100 KiB of white space in linear time (under 1 s; quadratic took 7.5 s)", () => {
     const { run, errors } = startTree();
     const space = " ".repeat(100 * 1024);
     const start = performance.now();
     run(`${space}PAIR?${space}1,2${space}X${space}`);
     run(space);
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(performance.now() - start).toBeLessThan(1000);
     errors();
   });
 
