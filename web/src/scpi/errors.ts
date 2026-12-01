@@ -6,6 +6,11 @@ export interface ErrorEntry {
   readonly message: string;
 }
 
+/** Whether `value` is an ErrorEntry rather than some other value, such as a reply or an array. */
+export function isErrorEntry(value: unknown): value is ErrorEntry {
+  return typeof value === "object" && value !== null && "code" in value;
+}
+
 /** `entry` as `SYST:ERR?` replies it: `<code>,"<message>"` (src/openscope/scpi_error.hpp). */
 export function errorReply(entry: ErrorEntry): string {
   return `${String(entry.code)},"${entry.message}"`;

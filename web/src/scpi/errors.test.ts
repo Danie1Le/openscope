@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bytes } from "../test/bytes";
-import { parseErrorEntry, ScpiError } from "./errors";
+import { isErrorEntry, parseErrorEntry, ScpiError } from "./errors";
 
 describe("parseErrorEntry", () => {
   it.each([
@@ -51,5 +51,14 @@ describe("ScpiError", () => {
     const error = new ScpiError([{ code: -113, message: "Undefined header" }], reply);
     expect(error.message).toBe('-113,"Undefined header"');
     expect(error.reply).toBe(reply);
+  });
+});
+
+describe("isErrorEntry", () => {
+  it("tells an entry from values, replies and arrays", () => {
+    expect(isErrorEntry({ code: -222, message: "Data out of range" })).toBe(true);
+    for (const value of [[], ["GLIT", 2], Uint8Array.of(1), "1", 0, false, null, undefined]) {
+      expect(isErrorEntry(value)).toBe(false);
+    }
   });
 });
