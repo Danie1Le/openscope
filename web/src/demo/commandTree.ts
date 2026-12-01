@@ -7,6 +7,10 @@
  * shortcut: it has no syntax check (-102): a malformed command, an empty one included, is an
  * undefined header (-113) when the line reaches it, after the commands before it have run. The
  * display and the demo page send no malformed lines.
+ *
+ * shortcut: it does not read quoted strings. A `,` or `;` inside quotes still splits, so
+ * `CHAN1:DISP "a,b"` is a -108 (parameter not allowed) here, where the engine reads one string
+ * and answers -104 (data type error). The display and the demo page send no strings.
  */
 import { type ErrorEntry, isErrorEntry } from "../scpi/errors";
 import { SEMICOLON } from "../scpi/reply";
@@ -39,7 +43,7 @@ export function command<T extends readonly unknown[]>(definition: Command<T>): C
   return definition;
 }
 
-const EDGE_SPACE = new RegExp(`^${WHITE_SPACE}+|${WHITE_SPACE}+$`, "g");
+const SPACE = new RegExp(WHITE_SPACE);
 /** A command: its header, then white space and its parameters. */
 const COMMAND = new RegExp(`^(.*?)(?:${WHITE_SPACE}+(.*))?$`, "s");
 
@@ -109,8 +113,13 @@ function match(
   return (found as number[]).filter((suffix) => suffix > 0); // 0: a node that takes none.
 }
 
+/** `text` without its white space at either end, in one pass from each end (linear time). */
 function trim(text: string): string {
-  return text.replace(EDGE_SPACE, "");
+  let start = 0;
+  let end = text.length;
+  while (start < end && SPACE.test(text.charAt(start))) start += 1;
+  while (end > start && SPACE.test(text.charAt(end - 1))) end -= 1;
+  return text.slice(start, end);
 }
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {

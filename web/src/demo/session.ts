@@ -1,7 +1,6 @@
 /** A Session of the Simulated engine (GLOSSARY.md, ADR 0002). */
-import type { ErrorEntry } from "../scpi/errors";
-import { QUEUE_DEPTH } from "../scpi/socket";
 import type { ChannelNumber } from "../scope/frame";
+import { type ErrorEntry, QUEUE_DEPTH } from "../scpi/errors";
 import { NO_ERROR, QUEUE_OVERFLOW } from "./replies";
 
 /** One connected client's state: its error queue and `WAVeform:SOURce`. */
