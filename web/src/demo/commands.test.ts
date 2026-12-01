@@ -3,13 +3,16 @@ import { errorReply } from "../scpi/errors";
 import { blockPayload, float32Values, splitReply, text } from "../scpi/reply";
 import { CHANNELS, frameLine, parseFrame } from "../scope/frame";
 import { openSession } from "../test/demoSession";
+import { startEngine } from "../test/testEngine";
 import { CommandTree } from "./commandTree";
 import { simulatedCommands } from "./commands";
 import { SimulatedEngine } from "./engine";
 import {
   DATA_CORRUPT_OR_STALE,
   DATA_OUT_OF_RANGE,
+  DATA_TYPE_ERROR,
   ILLEGAL_PARAMETER_VALUE,
+  INVALID_SUFFIX,
   SETTINGS_CONFLICT,
   UNDEFINED_HEADER,
 } from "./replies";
@@ -23,22 +26,17 @@ const FIRST_CAPTURE = 10_000;
  * milliseconds keep it float-exact).
  */
 function startTwins(seed = 7) {
-  let now = 0;
-  const engine = new SimulatedEngine({ seed, now: () => now });
-  const twin = new SimulatedEngine({ seed, now: () => now });
-  const tree = new CommandTree(simulatedCommands(engine, () => now));
+  const { engine, clock, at, setNow } = startEngine(seed);
+  const twin = new SimulatedEngine({ seed, now: clock });
+  const tree = new CommandTree(simulatedCommands(engine, clock));
   return {
     engine,
     twin,
     tree,
     ...openSession(tree),
-    at: (index: number) => {
-      now = index / 1000;
-    },
+    at,
     /** Moves the clock to `ms` milliseconds, for SYST:CLOC?. */
-    clockAt: (ms: number) => {
-      now = ms;
-    },
+    clockAt: setNow,
     /** Turns CH2 to CH4 on, on both twins, so captures hold all four channels. */
     allChannels() {
       this.run(":CHAN2:DISP ON;:CHAN3:DISP ON;:CHAN4:DISP ON");
@@ -99,7 +97,8 @@ describe("simulatedCommands", () => {
     at(FIRST_CAPTURE - 1000);
     run(frameLine([1]));
     expect(run(":WAV:PRE?")).toBeNull();
-    expect(errors()).toEqual([DATA_CORRUPT_OR_STALE, DATA_CORRUPT_OR_STALE].map(errorReply));
+    expect(run(":WAV:DATA?")).toBeNull();
+    expect(errors()).toEqual(Array(3).fill(errorReply(DATA_CORRUPT_OR_STALE)));
     at(FIRST_CAPTURE);
     const reply = bytes(frameLine([1])) ?? new Uint8Array();
     expect(errors()).toEqual([]);
@@ -201,6 +200,9 @@ describe("simulatedCommands", () => {
     ["SOUR1:FAUL GLIT,100,1048576", null],
     ["SOUR1:FAUL GLIT,-100.1", DATA_OUT_OF_RANGE],
     ["SOUR1:FAUL GLIT,100.1", DATA_OUT_OF_RANGE],
+    // A later parameter that does not convert wins over the magnitude's range, as on the engine.
+    ["SOUR1:FAUL GLIT,150,X", DATA_TYPE_ERROR],
+    ["SOUR1:FAUL GLIT,150,5kHz", INVALID_SUFFIX],
     ["SOUR1:FAUL GLIT,1,0.6", DATA_OUT_OF_RANGE],
     ["SOUR1:FAUL GLIT,1,1048576.4", DATA_OUT_OF_RANGE],
     ["SOUR1:FAUL DROP", ILLEGAL_PARAMETER_VALUE],

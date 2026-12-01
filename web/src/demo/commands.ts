@@ -10,7 +10,13 @@ import { command, type Command, type Outcome } from "./commandTree";
 import type { Capture, SimulatedEngine } from "./engine";
 import { boolean, channel, decimal, keyword, optional, type Rule } from "./parameters";
 import type { Session } from "./session";
-import { DATA_CORRUPT_OR_STALE, float32Block, preambleReply, SETTINGS_CONFLICT } from "./replies";
+import {
+  DATA_CORRUPT_OR_STALE,
+  DATA_OUT_OF_RANGE,
+  float32Block,
+  preambleReply,
+  SETTINGS_CONFLICT,
+} from "./replies";
 
 /** The `SOURce<n>:FUNCtion` keywords, as the Generator's functions. */
 const FUNCTIONS = keyword({
@@ -22,14 +28,22 @@ const FUNCTIONS = keyword({
   NOISe: "NOIS",
 } as const);
 
+/** The widest magnitude any fault kind takes (FSTep's, in Hz), and so the conversion's range. */
+const WIDEST_FAULT_MAGNITUDE = 1e9;
+/** The largest glitch magnitude, in volts. */
+const GLITCH_LIMIT = 100;
+
 /**
  * `SOURce<n>:FAULt GLITch[,<magnitude>[,<duration>]]`, with the engine's limits and defaults: up
- * to 100 V, 2 V by default, over 1 to 1048576 samples, 1 by default. shortcut: GLITch only, the
- * one fault the demo injects (DROPout and FSTep report -224), and no limit of 64 faults (-221).
+ * to 100 V, 2 V by default, over 1 to 1048576 samples, 1 by default. As on the engine, the
+ * magnitude converts against the widest limit of any fault kind and the glitch's own limit is
+ * checked once every parameter has converted, so a later parameter's -104 or -131 wins over the
+ * magnitude's -222. shortcut: GLITch only, the one fault the demo injects (DROPout and FSTep
+ * report -224), and no limit of 64 faults (-221).
  */
 const FAULT_PARAMETERS = [
   keyword({ GLITch: "GLIT" }),
-  optional(decimal(-100, 100), 2),
+  optional(decimal(-WIDEST_FAULT_MAGNITUDE, WIDEST_FAULT_MAGNITUDE), 2),
   optional(decimal(1, 1_048_576), 1),
 ] as const;
 
@@ -113,8 +127,10 @@ export function simulatedCommands(engine: SimulatedEngine, now: () => number): C
       header: "SOURce<1-4>:FAULt",
       parameters: FAULT_PARAMETERS,
       run: (_, suffixes, [, magnitude, duration]) => {
+        if (Math.abs(magnitude) > GLITCH_LIMIT) return DATA_OUT_OF_RANGE;
         // A fraction of a sample rounds half away from zero, as on the engine.
         engine.injectGlitch(channelOf(suffixes), magnitude, Math.round(duration));
+        return undefined;
       },
     }),
     setter("TRIGger:SOURce", channel, (source) => {
