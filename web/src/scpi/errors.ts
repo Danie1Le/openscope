@@ -6,6 +6,11 @@ export interface ErrorEntry {
   readonly message: string;
 }
 
+/** `entry` as `SYST:ERR?` replies it: `<code>,"<message>"` (src/openscope/scpi_error.hpp). */
+export function errorReply(entry: ErrorEntry): string {
+  return `${String(entry.code)},"${entry.message}"`;
+}
+
 /**
  * The instrument sent something that is not the reply the client expected, such as a bad block
  * header. The client closes the connection after one: it no longer knows which line a reply
@@ -40,7 +45,7 @@ export class ScpiError extends Error {
   ) {
     const [first] = errors;
     const more = errors.length > 1 ? ` (and ${String(errors.length - 1)} more)` : "";
-    super(`${String(first.code)},"${first.message}"${more}`);
+    super(`${errorReply(first)}${more}`);
   }
 }
 
