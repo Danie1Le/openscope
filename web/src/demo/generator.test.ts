@@ -83,7 +83,46 @@ describe("Generator", () => {
     expect(mean(values)).toBeCloseTo(1, 1);
     // Uniform over 2 V has an RMS of 1/sqrt(3) about its mean.
     expect(rms(values.map((value) => value - 1))).toBeCloseTo(1 / Math.sqrt(3), 2);
-    expect(correlation(values.slice(1), values.slice(0, -1))).toBeLessThan(0.02);
+    expect(Math.abs(correlation(values.slice(1), values.slice(0, -1)))).toBeLessThan(0.02);
+  });
+
+  // Pinned from the first run of the port: they fail if a hash constant, a stream key or the
+  // high word of the index changes, which the statistics around them would not notice.
+  const GOLDEN_INDEXES = [0, 1, 2, 1000, 2 ** 32 - 1, 2 ** 32, 2 ** 32 + 5, 2 ** 33 + 7];
+  const GOLDEN_NOIS = [
+    0.3595359306782484, -0.0027043488807976246, -0.8062114492058754, 0.3204333861358464,
+    0.8915824112482369, -0.3832075768150389, -0.030571520794183016, -0.46458342066034675,
+  ];
+  const GOLDEN_GAUSSIAN = [
+    -0.008485688918607303, -1.007982682393276, -0.3308086465808533, -0.05254414872329148,
+    -0.6876004572561768, -0.8778094739422772, -0.40429397200459943, -0.3724564907777312,
+  ];
+
+  it("makes the same NOISe values from seed 42 as the port was pinned to, scaled by A", () => {
+    expectClose(samplesAt(configured({ function: "NOIS" }, 42), GOLDEN_INDEXES), GOLDEN_NOIS);
+    // 4 V peak to peak makes A = 2: the values double, and the 0.5 V offset adds on top.
+    const scaled = configured({ function: "NOIS", amplitude: 4, offset: 0.5 }, 42);
+    expectClose(
+      samplesAt(scaled, GOLDEN_INDEXES),
+      GOLDEN_NOIS.map((value) => 2 * value + 0.5),
+    );
+  });
+
+  it("makes the same added Gaussian noise from seed 42, in volts whatever the amplitude", () => {
+    const generator = configured({ function: "DC", noise: 0.5, amplitude: 4 }, 42);
+    expectClose(samplesAt(generator, GOLDEN_INDEXES), GOLDEN_GAUSSIAN);
+  });
+
+  // Port of NoiseFunctionAndAddedNoiseAreIndependent (tests/generator_test.cpp).
+  it("keeps the NOISe function and the added noise independent of each other", () => {
+    const functionOnly = configured({ function: "NOIS", amplitude: 1 });
+    const addedOnly = configured({ function: "DC", amplitude: 0, noise: 1 });
+    const [a, b] = [
+      indexes(1000).map((i) => functionOnly.sample(i)),
+      indexes(1000).map((i) => addedOnly.sample(i)),
+    ];
+    const products = a.map((value, at) => value * (b[at] ?? NaN));
+    expect(Math.abs(mean(products))).toBeLessThan(0.1);
   });
 
   it("adds Gaussian noise of the set RMS, the same from the same seed", () => {
@@ -101,7 +140,8 @@ describe("Generator", () => {
   });
 
   it("adds a glitch's magnitude over its duration, after the function, offset and noise", () => {
-    const settings = { offset: 0.25, noise: 0.1 };
+    // 4 V peak to peak, so a magnitude that was scaled by A would show.
+    const settings = { function: "DC", amplitude: 4, offset: 0.25, noise: 0.1 } as const;
     const clean = configured(settings, 5);
     const glitched = configured(settings, 5);
     glitched.inject({ start: 100, duration: 20, magnitude: 1.5 }, 0);

@@ -74,7 +74,7 @@ export class Generator {
 
   /** Adds `glitch`, forgetting those that ended before `keepFrom`, the earliest index still read. */
   inject(glitch: Glitch, keepFrom: number): void {
-    this.#glitches = this.#glitches.filter((old) => old.start + old.duration > keepFrom);
+    this.#glitches = this.#glitches.filter((old) => glitchEnd(old) > keepFrom);
     this.#glitches.push(glitch);
   }
 
@@ -85,8 +85,8 @@ export class Generator {
       func === "NOIS" ? 2 * uniform(this.#noiseKey, index) - 1 : shape(func, this.#phaseAt(index));
     let volts = offset + (amplitude / 2) * wave;
     if (noise > 0) volts += noise * gaussian(this.#radiusKey, this.#angleKey, index);
-    for (const { start, duration, magnitude } of this.#glitches) {
-      if (index >= start && index < start + duration) volts += magnitude;
+    for (const glitch of this.#glitches) {
+      if (glitchCovers(glitch, index)) volts += glitch.magnitude;
     }
     return volts;
   }
@@ -94,6 +94,16 @@ export class Generator {
   #phaseAt(index: number): number {
     return wrapPhase(this.#anchorPhase + (index - this.#anchorIndex) * this.#cyclesPerSample);
   }
+}
+
+/** The first sample index after `glitch`, like the engine's `Fault::end()`. */
+function glitchEnd(glitch: Glitch): number {
+  return glitch.start + glitch.duration;
+}
+
+/** Whether `glitch` adds its magnitude at `index`, like the engine's `Fault::apply()`. */
+function glitchCovers(glitch: Glitch, index: number): boolean {
+  return index >= glitch.start && index < glitchEnd(glitch);
 }
 
 /** MurmurHash3's 32-bit finaliser: a bijection that spreads every input bit over the output. */
