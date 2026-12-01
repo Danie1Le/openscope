@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import {
+  canCatchGlitch,
   type DisplayMetrics,
   type DisplayState,
   LiveDisplay,
@@ -136,7 +137,7 @@ export function App() {
           </button>
           <button
             type="button"
-            disabled={!connected}
+            disabled={!canCatchGlitch(state)}
             onClick={() => void live.current?.catchGlitch()}
           >
             Catch a glitch
