@@ -1,3 +1,4 @@
+import { EventListeners } from "../scpi/eventListeners";
 import {
   DEFAULT_ENGINE_URL,
   NEXT_ERROR,
@@ -6,8 +7,6 @@ import {
   type WebSocketLike,
 } from "../scpi/socket";
 import { bytes } from "./bytes";
-
-type Listener = (event: never) => void;
 
 /** What `SYST:ERR?` replies once the error queue is empty. */
 export const NO_ERROR = '0,"No error"';
@@ -21,12 +20,12 @@ export class FakeWebSocket implements WebSocketLike {
   closedWith: { code?: number | undefined; reason?: string | undefined } | null = null;
   /** Called in a microtask after each line is sent, to answer it as the engine would. */
   respond: ((line: string) => void) | null = null;
-  readonly #listeners = new Map<string, Listener[]>();
+  readonly #listeners = new EventListeners();
 
   constructor(readonly url: string) {}
 
-  addEventListener(type: string, listener: Listener): void {
-    this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
+  addEventListener(type: string, listener: (event: never) => void): void {
+    this.#listeners.add(type, listener);
   }
 
   send(data: string): void {
@@ -40,7 +39,7 @@ export class FakeWebSocket implements WebSocketLike {
   close(code?: number, reason?: string): void {
     if (this.closedWith !== null) return;
     this.closedWith = { code, reason };
-    this.#emit("close", { code: code ?? 1005, reason: reason ?? "" });
+    this.#listeners.emit("close", { code: code ?? 1005, reason: reason ?? "" });
   }
 
   // The engine's side.
@@ -57,25 +56,21 @@ export class FakeWebSocket implements WebSocketLike {
   }
 
   open(): void {
-    this.#emit("open", {});
+    this.#listeners.emit("open", {});
   }
 
   /** Sends `data` to the client as one message: bytes as a binary message, a string as text. */
   receive(data: Uint8Array | string): void {
-    this.#emit("message", { data: typeof data === "string" ? data : data.slice().buffer });
+    this.#listeners.emit("message", {
+      data: typeof data === "string" ? data : data.slice().buffer,
+    });
   }
 
   /** The engine closes the connection, or the browser reports it lost. */
   drop(code = 1006, reason = ""): void {
-    this.#emit("error", {});
+    this.#listeners.emit("error", {});
     this.closedWith = { code, reason };
-    this.#emit("close", { code, reason });
-  }
-
-  #emit(type: string, event: object): void {
-    for (const listener of this.#listeners.get(type) ?? []) {
-      (listener as (e: object) => void)(event);
-    }
+    this.#listeners.emit("close", { code, reason });
   }
 }
 
