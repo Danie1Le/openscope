@@ -26,7 +26,10 @@ export function formatReal(value: number): string {
   } else {
     fixed = `${digits.slice(0, exponent + 1)}.${digits.slice(exponent + 1)}`;
   }
-  return sign + (scientific.length < fixed.length ? scientific : fixed);
+  if (scientific.length < fixed.length) return sign + scientific;
+  // Past 2^53 the engine's `to_chars` writes the integer's exact digits, not the shortest ones
+  // padded with zeros.
+  return sign + (Math.abs(value) >= 2 ** 53 ? BigInt(Math.abs(value)).toString() : fixed);
 }
 
 /** The `WAV:PRE?` reply: sample rate, points, scale, offset, time-zero sample, untriggered. */
@@ -36,8 +39,16 @@ export function preambleReply(preamble: Preamble): string {
   return [...fields, timeZero, untriggered ? 1 : 0].join(",");
 }
 
+/** The largest block the engine writes (`kMaxBlockBytes`): its length must fit nine digits. */
+const MAX_BLOCK_BYTES = 999_999_999;
+
 /** `values` as `WAV:FORM REAL` writes them: `#<n><length>`, then 4 bytes each, LSB first. */
 export function float32Block(values: Float32Array): Uint8Array {
+  if (values.length * 4 > MAX_BLOCK_BYTES) {
+    throw new RangeError(
+      `block of ${String(values.length * 4)} bytes is over ${String(MAX_BLOCK_BYTES)}`,
+    );
+  }
   const length = String(values.length * 4);
   const header = new TextEncoder().encode(`#${String(length.length)}${length}`);
   const block = new Uint8Array(header.length + values.length * 4);
