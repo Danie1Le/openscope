@@ -28,7 +28,7 @@ function startEngine(seed = 1) {
 describe("SimulatedEngine", () => {
   it("takes an untriggered capture every record length plus pre-trigger samples", () => {
     const { engine, at } = startEngine();
-    engine.setTrigger({ level: 3 }); // The 1 V sine never reaches it.
+    untriggered(engine);
     at(14_000);
     expect(engine.latestCapture()).toBeNull();
     at(15_000);
@@ -47,7 +47,7 @@ describe("SimulatedEngine", () => {
     expect(engine.latestCapture()?.firstIndex).toBe(20_000);
   });
 
-  it("places time zero at the first rising crossing after the pre-trigger samples", () => {
+  it("places time zero at the first trigger event after the pre-trigger samples", () => {
     const { engine, at } = startEngine();
     engine.setTrigger({ level: 0.5 });
     at(11_000);
@@ -98,7 +98,7 @@ describe("SimulatedEngine", () => {
 
   it("keeps the phase continuous across a frequency change", () => {
     const { engine, at } = startEngine();
-    engine.setTrigger({ level: 3 });
+    untriggered(engine);
     at(3250); // A quarter cycle at 1 kHz: the peak.
     engine.setGenerator(1, { frequency: 2000 });
     at(19_000);
@@ -155,7 +155,7 @@ describe("SimulatedEngine", () => {
 
   it("drops the capture in progress on Stop, so Run starts a new one", () => {
     const { engine, at } = startEngine();
-    engine.setTrigger({ level: 3 }); // The 1 V sine never reaches it.
+    untriggered(engine);
     at(6000); // Collecting from 0; it would complete at 15000.
     engine.stop();
     at(7000);
@@ -166,7 +166,7 @@ describe("SimulatedEngine", () => {
 
   it("takes exactly one capture when one catch-up runs past a Single's completion", () => {
     const { engine, at } = startEngine();
-    engine.setTrigger({ level: 3 }); // The 1 V sine never reaches it.
+    untriggered(engine);
     engine.single();
     at(90_000); // Six captures' worth of samples in one call.
     expect(latest(engine).firstIndex).toBe(5000);
@@ -176,7 +176,7 @@ describe("SimulatedEngine", () => {
   it("carries the fraction of a sample between calls", () => {
     let now = 0;
     const engine = new SimulatedEngine({ now: () => now });
-    engine.setTrigger({ level: 3 }); // The 1 V sine never reaches it.
+    untriggered(engine);
     for (let step = 0; step < 30_720; step += 1) {
       now += 2 ** -11; // 0.48828125 samples, exact in binary: 15000 samples in all.
       engine.runState();
@@ -238,7 +238,7 @@ describe("SimulatedEngine", () => {
 
   it("derives a seed per channel, so the four channels never share noise", () => {
     const { engine, at } = startEngine(7);
-    engine.setTrigger({ level: 3 }); // Never reached: the capture is untriggered.
+    untriggered(engine);
     for (const n of CHANNELS) {
       engine.setEnabled(n, true);
       engine.setGenerator(n, { function: "DC", noise: 0.2 });
@@ -257,12 +257,87 @@ describe("SimulatedEngine", () => {
 
   it("skips the samples beyond its catch-up limit, so its clock runs behind", () => {
     const { engine, at } = startEngine();
-    engine.setTrigger({ level: 3 });
+    untriggered(engine);
     engine.stop();
     at(3_600_000_000); // An hour away, as in a background tab.
     engine.single();
     at(3_600_015_000);
     expect(latest(engine).firstIndex).toBe(MOST_SAMPLES_PER_CALL + 5000);
+  });
+
+  describe("the hysteresis band", () => {
+    // Each case: a glitch of `magnitude` volts on the -0.05 V DC at index 100, then a rise to 0.95 V
+    // at 6000. The rise places a capture only if the glitch took the signal past the band.
+    it.each([
+      { magnitude: -0.04, name: "just inside the band (-0.09 V)", triggers: false },
+      { magnitude: -0.05, name: "exactly at its lower edge (-0.1 V)", triggers: true },
+      { magnitude: -0.15, name: "well past it (-0.2 V)", triggers: true },
+    ])("arms the trigger only $name: triggered is $triggers", ({ magnitude, triggers }) => {
+      const { engine, at } = startEngine();
+      restInBand(engine);
+      at(100);
+      engine.injectGlitch(1, magnitude);
+      at(6000);
+      engine.injectGlitch(1, 1);
+      at(15_000);
+      expect(latest(engine)).toMatchObject({
+        firstIndex: triggers ? 1000 : 5000,
+        preamble: { untriggered: !triggers },
+      });
+    });
+
+    it("reads the clipped sample, so a level beyond the input range never triggers", () => {
+      const { engine, at } = startEngine();
+      engine.setGenerator(1, { amplitude: 10 }); // Swings +-5 V, held to +-4 V.
+      engine.setTrigger({ level: 4.5 });
+      at(15_000);
+      expect(latest(engine)).toMatchObject({ firstIndex: 5000, preamble: { untriggered: true } });
+    });
+
+    it("disarms after a trigger event, even one too early to place a capture", () => {
+      const { engine, at } = startEngine();
+      restInBand(engine);
+      at(100);
+      engine.injectGlitch(1, -1); // Arms.
+      at(1000);
+      engine.injectGlitch(1, 1); // An event before the pre-trigger samples fill: ignored, disarms.
+      at(7000);
+      engine.injectGlitch(1, 1); // Needs the band passed again first.
+      at(15_000);
+      expect(latest(engine)).toMatchObject({ firstIndex: 5000, preamble: { untriggered: true } });
+    });
+
+    it("arms during a placed capture's post-trigger samples, for the next capture", () => {
+      const { engine, at } = startEngine();
+      restInBand(engine);
+      at(100);
+      engine.injectGlitch(1, -1);
+      at(6000);
+      engine.injectGlitch(1, 1); // Places a capture at 1000, which completes at 11000.
+      at(8000);
+      engine.injectGlitch(1, -1); // Arms inside that capture's post-trigger samples.
+      at(17_000);
+      engine.injectGlitch(1, 1); // The next capture collects from 11000: 17000 is past 16000.
+      at(23_000);
+      expect(latest(engine)).toMatchObject({
+        firstIndex: 12_000,
+        preamble: { untriggered: false },
+      });
+    });
+
+    it("restarts the trigger unarmed, and drops the capture in progress, on any trigger setting", () => {
+      const { engine, at } = startEngine();
+      restInBand(engine);
+      at(100);
+      engine.injectGlitch(1, -1); // Arms.
+      at(2000);
+      engine.setTrigger({ level: 0 }); // The value already in place still restarts.
+      at(8000);
+      engine.injectGlitch(1, 1); // The band was not passed since: no event.
+      at(17_000);
+      // The capture dropped at 2000 collects from 2000 and completes untriggered at 17000.
+      expect(latest(engine)).toMatchObject({ firstIndex: 7000, preamble: { untriggered: true } });
+    });
   });
 
   it("paces itself by the browser's clock by default", () => {
@@ -271,6 +346,16 @@ describe("SimulatedEngine", () => {
     expect(engine.latestCapture()).toBeNull();
   });
 });
+
+/** Sets a trigger level the 1 V *RST sine never reaches, so every capture is untriggered. */
+function untriggered(engine: SimulatedEngine): void {
+  engine.setTrigger({ level: 3 });
+}
+
+/** CH1 at DC -0.05 V under the trigger level 0 V: inside the hysteresis band, so unarmed. */
+function restInBand(engine: SimulatedEngine): void {
+  engine.setGenerator(1, { function: "DC", offset: -0.05 });
+}
 
 function latest(engine: SimulatedEngine): Capture {
   const capture = engine.latestCapture();
