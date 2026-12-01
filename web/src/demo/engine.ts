@@ -206,6 +206,7 @@ export class SimulatedEngine {
     this.#placedAt = null;
     if (this.#runState === "Armed-single") {
       this.#runState = "Stopped";
+      this.#pastBand = false; // As the engine's discard() after a Single's capture.
     }
   }
 

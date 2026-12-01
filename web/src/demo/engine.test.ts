@@ -338,6 +338,23 @@ describe("SimulatedEngine", () => {
       // The capture dropped at 2000 collects from 2000 and completes untriggered at 17000.
       expect(latest(engine)).toMatchObject({ firstIndex: 7000, preamble: { untriggered: true } });
     });
+
+    it("restarts the trigger unarmed when a Single completes, so a Run does not keep its arming", () => {
+      const { engine, at } = startEngine();
+      restInBand(engine);
+      engine.single();
+      at(100);
+      engine.injectGlitch(1, -1); // Arms; no event follows, so the Single completes untriggered.
+      at(15_000);
+      expect(engine.runState()).toBe("Stopped");
+      expect(latest(engine).firstIndex).toBe(5000);
+      at(20_000);
+      engine.run(); // The next capture collects from 20000.
+      at(26_000);
+      engine.injectGlitch(1, 1); // Without the band passed again, no event.
+      at(40_000);
+      expect(latest(engine)).toMatchObject({ firstIndex: 25_000, preamble: { untriggered: true } });
+    });
   });
 
   it("paces itself by the browser's clock by default", () => {
