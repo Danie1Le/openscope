@@ -98,6 +98,7 @@ export function App() {
   const connected = state.connection === "connected";
   return (
     <main className="scope">
+      {demo === null ? null : <DemoBanner />}
       <header className="bar">
         <h1>OpenScope</h1>
         <form
@@ -111,6 +112,7 @@ export function App() {
           <input
             id="engine-url"
             value={url}
+            readOnly={demo !== null}
             spellCheck={false}
             onChange={(event) => {
               setUrl(event.target.value);
@@ -135,7 +137,8 @@ export function App() {
 
       <div className="screen" style={SCREEN_STYLE}>
         <canvas ref={canvas} aria-label="Oscilloscope screen" data-testid="screen" />
-        {metrics === null ? null : <MetricsOverlay metrics={metrics} />}
+        {/* The demo's timings are not measurements (ADR 0005). */}
+        {metrics === null || demo !== null ? null : <MetricsOverlay metrics={metrics} />}
         {state.frameError === null ? null : <p className="frame-error">{state.frameError}</p>}
       </div>
 
@@ -172,7 +175,25 @@ export function App() {
           ))}
         </div>
       </footer>
+      {demo === null ? null : (
+        <p className="hint">
+          Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.
+        </p>
+      )}
     </main>
+  );
+}
+
+/** Says the page is a demo, always and with no way to dismiss it, and links the real results. */
+function DemoBanner() {
+  const repository = "https://github.com/Danie1Le/openscope/blob/main";
+  return (
+    <p className="demo-banner" role="note">
+      Demo mode: simulated signals running in your browser. The real system is a C++20 oscilloscope
+      engine serving SCPI over TCP and WebSocket. See the{" "}
+      <a href={`${repository}/docs/media/openscope-web.mp4`}>video</a> and the{" "}
+      <a href={`${repository}/docs/benchmarks.md#live-web-display-91`}>measured results</a>.
+    </p>
   );
 }
 

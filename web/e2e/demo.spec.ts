@@ -77,3 +77,44 @@ test("runs the Simulated engine in the page, with no network connection", async 
 
   expect(elsewhere, "requests beyond the page's own assets").toEqual([]);
 });
+
+test("says it is a demo and where the real results are, and fits the screen", async ({ page }) => {
+  await page.goto("/?engine=ws://127.0.0.1:5026");
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+
+  const banner = page.getByRole("note");
+  await expect(banner).toHaveText(
+    "Demo mode: simulated signals running in your browser. The real system is a C++20 " +
+      "oscilloscope engine serving SCPI over TCP and WebSocket. See the video and the measured " +
+      "results.",
+  );
+  await expect(banner).toBeInViewport();
+  await expect(banner.getByRole("link", { name: "video" })).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/openscope/blob/main/docs/media/openscope-web.mp4",
+  );
+  await expect(banner.getByRole("link", { name: "measured results" })).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/openscope/blob/main/docs/benchmarks.md#live-web-display-91",
+  );
+  await expect(banner.getByRole("button")).toHaveCount(0); // Nothing dismisses it.
+  await expect(
+    page.getByText(
+      "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+
+  // Its timings are not measurements (ADR 0005). The overlay would show within 250 ms.
+  await page.waitForTimeout(SETTLE_MS);
+  await expect(page.getByTestId("metrics")).toHaveCount(0);
+  const engine = page.getByLabel("Engine");
+  await expect(engine).toHaveValue("demo: simulated engine");
+  await expect(engine).not.toBeEditable();
+
+  const { scrollWidth, clientWidth } = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return { scrollWidth, clientWidth };
+  });
+  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+});
