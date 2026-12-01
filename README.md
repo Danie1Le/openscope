@@ -6,7 +6,7 @@ OpenScope is a software oscilloscope engine in C++20. It samples simulated signa
 
 https://github.com/user-attachments/assets/989744d1-c07c-4d35-92da-09005bb9972b
 
-22 seconds. The display was filmed against the release engine built from `main`. The numbers come from CI and are in [docs/benchmarks.md](docs/benchmarks.md). Also as an [MP4 with sound](docs/media/openscope-web.mp4) in the repo.
+22 seconds: four channels drawn live from the real engine, through the C++20 engine, SCPI over WebSocket, React pipeline, at 60 fps with a 1.48 ms median delay and two 1-hour soaks with nothing dropped. The display was filmed against the release engine built from `main`. The numbers come from CI and are in [docs/benchmarks.md](docs/benchmarks.md). Also as an [MP4 with sound](docs/media/openscope-web.mp4) in the repo.
 
 A live [web display](#web-display) draws the channels in a browser, driving the engine with SCPI over WebSocket as [ADR 0001](docs/adr/0001-ui-speaks-scpi-over-websocket.md) describes. Observability is a planned follow-up and not part of v1.
 
@@ -62,7 +62,7 @@ CXX=clang++-18 cmake --fresh --preset debug -DCMAKE_CXX_CLANG_TIDY=clang-tidy-18
 
 https://github.com/user-attachments/assets/98f5f245-e914-4983-b7dc-6d78ca065644
 
-21 seconds. Every command, reply, waveform and spectrum in it came from the real engine. Also as an [MP4 with sound](docs/media/openscope.mp4) in the repo.
+21 seconds: a SCPI session over TCP, a glitch caught by the trigger, measurements, an FFT and the test counts. Every command, reply, waveform and spectrum in it came from the real engine. Also as an [MP4 with sound](docs/media/openscope.mp4) in the repo.
 
 ```sh
 build/release/src/openscope-engine                  # 127.0.0.1:5025
