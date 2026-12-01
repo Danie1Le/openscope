@@ -1,9 +1,12 @@
 /** A Session of the Simulated engine (GLOSSARY.md, ADR 0002). */
+import type { ChannelNumber } from "../scope/frame";
 import { type ErrorEntry, QUEUE_DEPTH } from "../scpi/errors";
 import { NO_ERROR, QUEUE_OVERFLOW } from "./replies";
 
-/** One connected client's state: its error queue (docs/scpi-reference.md, Error queue). */
+/** One connected client's state: its error queue and `WAVeform:SOURce`. */
 export class Session {
+  /** The channel `WAV:PRE?` and `WAV:DATA?` read. */
+  waveformSource: ChannelNumber = 1;
   readonly #errors: ErrorEntry[] = [];
 
   /** Queues `entry`. A full queue keeps its oldest entries and ends in -350. */
