@@ -12,8 +12,8 @@ import { simulatedOpener } from "./transport";
 export const DEMO_ENGINE = "demo: simulated engine";
 
 /**
- * The lines the page sends on each connection: the signals of the README video (CH1 the trigger),
- * then CH2 to CH4 on, and Running.
+ * What the page sends on each connection, as one line: the signals of the README video (CH1 the
+ * trigger), then CH2 to CH4 on, and Running.
  */
 const DEMO_SETUP = [
   "SOUR1:FUNC SIN;FREQ 500;AMPL 2;OFFS 2.4;NOIS 0.03",
@@ -33,7 +33,8 @@ export function demoOpener(engine = new SimulatedEngine()): (url: string) => Pro
   const open = simulatedOpener(new CommandTree(simulatedCommands(engine, wallClock)));
   return async (url) => {
     const socket = await open(url);
-    for (const line of DEMO_SETUP) await socket.run(line);
+    // One line: each line costs a task of ~4 ms in a browser, before the first frame.
+    await socket.run(DEMO_SETUP.join(";:"));
     return socket;
   };
 }

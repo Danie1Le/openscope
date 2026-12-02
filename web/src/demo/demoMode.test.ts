@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_ENGINE_URL } from "../scpi/socket";
 import { startEngine } from "../test/testEngine";
 import { demoOpener } from "./demoMode";
 import { SimulatedEngine } from "./engine";
@@ -58,7 +59,7 @@ describe("demoOpener", () => {
   it("opens no WebSocket: the page makes no network connection", async () => {
     const opened = vi.fn();
     vi.stubGlobal("WebSocket", opened);
-    const socket = await demoOpener(new SimulatedEngine())("ws://127.0.0.1:5026");
+    const socket = await demoOpener(new SimulatedEngine())(DEFAULT_ENGINE_URL);
     await socket.run("RUN");
     socket.close();
     expect(opened).not.toHaveBeenCalled();
