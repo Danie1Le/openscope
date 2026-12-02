@@ -68,9 +68,13 @@ export function App() {
     });
     const engine = startingPageEngine();
     if (engine.connectNow) void display.connect(engine.url);
-    const overlay = setInterval(() => {
-      setMetrics(display.metrics());
-    }, OVERLAY_INTERVAL_MS);
+    // No overlay in demo mode: the Simulated engine's timings are not measurements (ADR 0005).
+    const overlay =
+      demo === null
+        ? setInterval(() => {
+            setMetrics(display.metrics());
+          }, OVERLAY_INTERVAL_MS)
+        : undefined;
     return () => {
       clearInterval(overlay);
       display.onChange = null;
@@ -137,8 +141,7 @@ export function App() {
 
       <div className="screen" style={SCREEN_STYLE}>
         <canvas ref={canvas} aria-label="Oscilloscope screen" data-testid="screen" />
-        {/* The demo's timings are not measurements (ADR 0005). */}
-        {metrics === null || demo !== null ? null : <MetricsOverlay metrics={metrics} />}
+        {metrics === null ? null : <MetricsOverlay metrics={metrics} />}
         {state.frameError === null ? null : <p className="frame-error">{state.frameError}</p>}
       </div>
 

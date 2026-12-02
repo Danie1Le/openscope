@@ -83,7 +83,7 @@ test("runs the Simulated engine in the page, with no network connection", async 
 });
 
 test("says it is a demo and where the real results are, and fits the screen", async ({ page }) => {
-  await page.goto("/?engine=ws://127.0.0.1:5026");
+  await page.goto(ENGINE_LINK);
   await expect(page.getByTestId("connection")).toHaveText("connected");
 
   const banner = page.getByRole("note");
