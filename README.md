@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Danie1Le/openscope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Danie1Le/openscope/actions/workflows/ci.yml?query=branch%3Amain)
 
-**[Live demo](https://danie1le.github.io/openscope/)**: the web display running simulated signals in your browser, no install.
+**[Live demo](https://danie1le.github.io/openscope/)**: the web display running against a simulated engine in your browser, no install.
 
 OpenScope is a software oscilloscope engine in C++20. It samples simulated signals, triggers them into captures, measures the captures, and exposes all of it to scripts over SCPI.
 
