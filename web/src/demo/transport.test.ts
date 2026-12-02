@@ -9,7 +9,7 @@ import { glitchAt } from "../test/glitch";
 import { command, CommandTree } from "./commandTree";
 import { simulatedCommands } from "./commands";
 import { SimulatedEngine } from "./engine";
-import { SimulatedSocket, simulatedOpener } from "./transport";
+import { engineOpener, SimulatedSocket, simulatedOpener } from "./transport";
 
 /** The fake wall clock's start, in ms since the Unix epoch: whole, so every reading is exact. */
 const START = 1_764_403_200_000;
@@ -190,6 +190,15 @@ describe("simulatedOpener", () => {
       errors: [{ code: -221, message: "Settings conflict" }],
     });
     expect((await read(second)).reply?.length).toBe(40_007);
+  });
+});
+
+describe("engineOpener", () => {
+  it("opens Sessions of the engine's own command tree, on the clock it is given", async () => {
+    const socket = await settled(engineOpener(engine, () => START + 7_000)("demo"));
+    expect(parseClock(text((await settled(socket.query(READ_CLOCK))).reply))).toBe(START + 7_000);
+    await settled(socket.run("CHAN2:DISP ON"));
+    expect(engine.isEnabled(2)).toBe(true);
   });
 });
 
