@@ -36,7 +36,9 @@ jobs:
     # Not a required check: the live display (#91) is outside the engine's merge gate.
     name: Web display
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # 15 minutes: the Chromium install (system libraries, uncached browser) and the smoke test
+    # come on top of the checks.
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -51,9 +53,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
-      - run: npm run build
       - uses: ./.github/actions/setup-playwright
-      # The demo page (#103) in a browser, with no engine.
+      # The demo page (#103) in a browser, with no engine. Its config builds the demo flavour once
+      # and serves it, so this job has no separate build; the normal page is built by web-e2e.
       - name: Smoke test of the demo page
         run: npm run e2e:demo
 
