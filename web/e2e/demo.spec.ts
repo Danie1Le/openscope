@@ -51,6 +51,16 @@ function expectLive(page: Page, live: boolean, message: string): Promise<void> {
   return expect.poll(() => changing(page), { message, timeout: SHOWS_WITHIN_MS }).toBe(live);
 }
 
+/** The banner is shown, not hidden or removed, and at the top of the page. */
+async function expectBannerShown(page: Page): Promise<void> {
+  const banner = page.getByRole("note");
+  await expect(banner).toBeVisible();
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+  });
+  await expect(banner).toBeInViewport();
+}
+
 test("runs the Simulated engine in the page, with no network connection", async ({
   page,
   baseURL,
@@ -72,9 +82,11 @@ test("runs the Simulated engine in the page, with no network connection", async 
   // That the frozen capture holds the glitch is pinned by catchGlitch.spec.ts.
   await page.getByRole("button", { name: "Catch a glitch" }).click();
   await expectLive(page, false, "Catch a glitch freezes its capture");
+  await expectBannerShown(page);
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expectLive(page, true, "Run goes live again");
+  await expectBannerShown(page);
 
   // Stopped, so only the setup's RUN on connecting makes it live again.
   await page.getByRole("button", { name: "Stop", exact: true }).click();
@@ -85,4 +97,52 @@ test("runs the Simulated engine in the page, with no network connection", async 
   await expectLive(page, true, "live again after reconnecting");
 
   expect(elsewhere, "requests beyond the page's own assets").toEqual([]);
+});
+
+test("says it is a demo and where the real results are, and fits the screen", async ({ page }) => {
+  await page.goto(ENGINE_LINK);
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+
+  const banner = page.getByRole("note");
+  await expect(banner).toHaveText(
+    "Demo mode: simulated signals running in your browser. The real system is a C++20 " +
+      "oscilloscope engine serving SCPI over TCP and WebSocket. See the video and the measured " +
+      "results.",
+  );
+  await expect(banner).toBeInViewport();
+  await expect(banner.getByRole("link", { name: "video" })).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/openscope/blob/main/docs/media/openscope-web.mp4",
+  );
+  await expect(banner.getByRole("link", { name: "measured results" })).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/openscope/blob/main/docs/benchmarks.md",
+  );
+  await expect(banner.getByRole("button")).toHaveCount(0); // Nothing dismisses it.
+  await expect(
+    page.getByText(
+      "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+
+  // Its timings are not measurements (ADR 0005). The overlay would show within 250 ms.
+  await page.waitForTimeout(SETTLE_MS);
+  await expect(page.getByTestId("metrics")).toHaveCount(0);
+  const engine = page.getByLabel("Engine");
+  await expect(engine).toHaveValue("demo: simulated engine");
+  await expect(engine).not.toBeEditable();
+
+  const { scrollWidth, clientWidth } = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return { scrollWidth, clientWidth };
+  });
+  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+
+  // Still shown after the page is used: scrolled to the bottom and back (the phone scrolls).
+  await page.evaluate(() => {
+    window.scrollTo(0, document.body.scrollHeight);
+  });
+  await expect(banner).toBeVisible();
+  await expectBannerShown(page);
 });

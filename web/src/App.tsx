@@ -68,9 +68,13 @@ export function App() {
     });
     const engine = startingPageEngine();
     if (engine.connectNow) void display.connect(engine.url);
-    const overlay = setInterval(() => {
-      setMetrics(display.metrics());
-    }, OVERLAY_INTERVAL_MS);
+    // No overlay in demo mode: the Simulated engine's timings are not measurements (ADR 0005).
+    const overlay =
+      demo === null
+        ? setInterval(() => {
+            setMetrics(display.metrics());
+          }, OVERLAY_INTERVAL_MS)
+        : undefined;
     return () => {
       clearInterval(overlay);
       display.onChange = null;
@@ -98,6 +102,7 @@ export function App() {
   const connected = state.connection === "connected";
   return (
     <main className="scope">
+      {demo === null ? null : <DemoBanner />}
       <header className="bar">
         <h1>OpenScope</h1>
         <form
@@ -111,6 +116,7 @@ export function App() {
           <input
             id="engine-url"
             value={url}
+            readOnly={demo !== null}
             spellCheck={false}
             onChange={(event) => {
               setUrl(event.target.value);
@@ -172,7 +178,25 @@ export function App() {
           ))}
         </div>
       </footer>
+      {demo === null ? null : (
+        <p className="demo-hint">
+          Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.
+        </p>
+      )}
     </main>
+  );
+}
+
+/** Says the page is a demo, always and with no way to dismiss it, and links the real results. */
+function DemoBanner() {
+  const repository = "https://github.com/Danie1Le/openscope/blob/main";
+  return (
+    <p className="demo-banner" role="note">
+      Demo mode: simulated signals running in your browser. The real system is a C++20 oscilloscope
+      engine serving SCPI over TCP and WebSocket. See the{" "}
+      <a href={`${repository}/docs/media/openscope-web.mp4`}>video</a> and the{" "}
+      <a href={`${repository}/docs/benchmarks.md`}>measured results</a>.
+    </p>
   );
 }
 

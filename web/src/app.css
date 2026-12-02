@@ -25,6 +25,23 @@ body {
   padding: 16px;
 }
 
+.demo-banner {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+.demo-banner a {
+  color: var(--accent);
+}
+
+.demo-hint {
+  margin: 0;
+  color: var(--muted);
+}
+
 .bar,
 .controls,
 .engine,
@@ -59,11 +76,15 @@ body {
   color: var(--bad);
 }
 
-/* As wide as fits, but short enough to leave the controls on screen. */
+/* As wide as fits, but short enough to leave the controls (and the demo's notes) on screen. */
 .screen {
   position: relative;
-  width: min(100%, calc((100vh - 9rem) * var(--divisions-aspect)));
+  width: min(100%, calc((100vh - var(--around-screen, 9rem)) * var(--divisions-aspect)));
   margin: 0 auto;
+}
+
+.scope:has(.demo-banner) {
+  --around-screen: 15rem;
 }
 
 /* Square divisions: App.tsx sets --divisions-aspect and --screen-background from scope/draw.ts. */
