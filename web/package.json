@@ -16,7 +16,8 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "e2e": "playwright test --config e2e/playwright.config.ts"
+    "e2e": "playwright test --config e2e/playwright.config.ts",
+    "e2e:demo": "playwright test --config e2e/demo.config.ts"
   },
   "dependencies": {
     "react": "19.3.1",
