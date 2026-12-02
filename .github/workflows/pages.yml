@@ -41,6 +41,10 @@ jobs:
           VITE_DEMO: "1"
           VITE_BASE: /openscope/
         run: npm run build
+      - name: Add the film to the site
+        run: |
+          mkdir -p web/dist/media
+          cp docs/media/openscope-film.mp4 web/dist/media/
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: web/dist
