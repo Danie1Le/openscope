@@ -3,6 +3,9 @@ import { defineConfig } from "vitest/config";
 import { PREVIEW_HOST, PREVIEW_PORT } from "./preview.ts";
 
 export default defineConfig({
+  // The demo page is served from the repository's GitHub Pages path (#103); the workflow sets
+  // `VITE_BASE` for that build only, so the preview and the end-to-end tests stay at "/".
+  base: process.env.VITE_BASE ?? "/",
   plugins: [react()],
   // The engine allows these origins by default (`--ws-origin`, #90): keep the dev server on them.
   server: { host: "127.0.0.1", port: 5173, strictPort: true },

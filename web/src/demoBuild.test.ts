@@ -12,6 +12,16 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+/** The built index.html, as text. */
+async function builtIndexHtml(): Promise<string> {
+  const built = await build({ root: ROOT, logLevel: "warn", build: { write: false } });
+  const page = [built]
+    .flat()
+    .flatMap((result) => ("output" in result ? result.output : []))
+    .find((output) => output.fileName === "index.html");
+  return String(page && "source" in page ? page.source : "");
+}
+
 /** The source modules, relative to web/, of which some code is in the built page. */
 async function builtModules(): Promise<string[]> {
   const built = await build({ root: ROOT, logLevel: "warn", build: { write: false } });
@@ -36,5 +46,17 @@ describe("the built page", () => {
     const modules = await builtModules();
     expect(modules).toContain("src/demo/demoMode.ts");
     expect(modules).toContain("src/demo/engine.ts");
+  });
+
+  it("links its assets under the base path when VITE_BASE is set", async () => {
+    vi.stubEnv("VITE_BASE", "/openscope/");
+    expect(await builtIndexHtml()).toMatch(/(src|href)="\/openscope\/assets\/[^"]+"/);
+  });
+
+  it("links its assets from the root otherwise", async () => {
+    vi.stubEnv("VITE_BASE", undefined);
+    const html = await builtIndexHtml();
+    expect(html).toMatch(/(src|href)="\/assets\/[^"]+"/);
+    expect(html).not.toContain("/openscope/");
   });
 }, 60_000);
