@@ -4,11 +4,14 @@
  * it at phone and desktop widths.
  */
 import { expect, type Page, test } from "@playwright/test";
+import { DEFAULT_ENGINE_URL } from "../src/scpi/socket";
 import { CHANNEL_COLORS } from "../src/scope/draw";
 import { CHANNELS } from "../src/scope/frame";
 
 /** Time for the display to draw several frames: a capture takes 10 ms, a frame line ~4 ms. */
 const SETTLE_MS = 300;
+/** A link naming the engine the normal page would connect to at once. */
+const ENGINE_LINK = `/?engine=${DEFAULT_ENGINE_URL}`;
 
 /** The screen's pixels in each channel's trace colour, CH1 first. */
 function tracePixels(page: Page): Promise<number[]> {
@@ -53,7 +56,7 @@ test("runs the Simulated engine in the page, with no network connection", async 
   const connection = page.getByTestId("connection");
 
   // A link naming an engine changes nothing: the demo page has no real WebSocket path.
-  await page.goto("/?engine=ws://127.0.0.1:5026");
+  await page.goto(ENGINE_LINK);
   await expect(connection).toHaveText("connected");
   // Every channel's trace drawn: the setup turned CH2 to CH4 on.
   await expect.poll(async () => Math.min(...(await tracePixels(page)))).toBeGreaterThan(20);
@@ -65,7 +68,6 @@ test("runs the Simulated engine in the page, with no network connection", async 
   expect(await frozen(page), "Catch a glitch freezes its capture").toBe(true);
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await page.waitForTimeout(SETTLE_MS);
   expect(await frozen(page), "Run goes live again").toBe(false);
 
   // Stopped, so only the setup's RUN on connecting makes it live again.
