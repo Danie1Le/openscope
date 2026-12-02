@@ -6,7 +6,7 @@ import {
   LiveDisplay,
   NOT_CONNECTED,
 } from "./display/liveDisplay";
-import { startingEngine } from "./display/engineUrl";
+import { type StartingEngine, startingEngine } from "./display/engineUrl";
 import {
   CHANNEL_COLORS,
   DIVISIONS_X,
@@ -15,6 +15,20 @@ import {
   SCREEN_BACKGROUND,
 } from "./scope/draw";
 import { CHANNELS, type Waveform } from "./scope/frame";
+
+/**
+ * Demo mode, in a build with `VITE_DEMO=1` (#103, ADR 0005): the page runs a Simulated engine and
+ * ignores `?engine=`. Imported only there, so the normal build holds no demo module: a static
+ * import would keep the parts of them that run on loading.
+ */
+const demo = import.meta.env.VITE_DEMO === "1" ? await import("./demo/demoMode") : null;
+
+/** The engine the page starts with. */
+function startingPageEngine(): StartingEngine {
+  return demo === null
+    ? startingEngine(window.location.search)
+    : { url: demo.DEMO_ENGINE, connectNow: true };
+}
 
 /** How often the overlay refreshes; drawing itself runs on every animation frame. */
 const OVERLAY_INTERVAL_MS = 250;
@@ -37,13 +51,14 @@ export function App() {
   const live = useRef<LiveDisplay | null>(null);
   const [state, setState] = useState<DisplayState>(NOT_CONNECTED);
   const [metrics, setMetrics] = useState<DisplayMetrics | null>(null);
-  const [url, setUrl] = useState(() => startingEngine(window.location.search).url);
+  const [url, setUrl] = useState(() => startingPageEngine().url);
 
   useEffect(() => {
     const display = new LiveDisplay({
       draw: (waveforms) => {
         paint(canvas.current, waveforms);
       },
+      ...(demo === null ? {} : { open: demo.demoOpener() }),
     });
     live.current = display;
     display.onChange = setState;
@@ -51,7 +66,7 @@ export function App() {
       configurable: true,
       get: () => display.metrics(),
     });
-    const engine = startingEngine(window.location.search);
+    const engine = startingPageEngine();
     if (engine.connectNow) void display.connect(engine.url);
     const overlay = setInterval(() => {
       setMetrics(display.metrics());
