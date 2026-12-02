@@ -176,7 +176,7 @@ export function App() {
         </div>
       </footer>
       {demo === null ? null : (
-        <p className="hint">
+        <p className="demo-hint">
           Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.
         </p>
       )}
