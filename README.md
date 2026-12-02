@@ -10,6 +10,8 @@ https://github.com/user-attachments/assets/989744d1-c07c-4d35-92da-09005bb9972b
 
 22 seconds: four channels drawn live from the real engine, through the C++20 engine, SCPI over WebSocket, React pipeline, at 60 fps with a 1.48 ms median delay and two 1-hour soaks with nothing dropped. The display was filmed against the release engine built from `main`. The numbers come from CI and are in [docs/benchmarks.md](docs/benchmarks.md). Also as an [MP4 with sound](docs/media/openscope-web.mp4) in the repo.
 
+[Watch the full film](https://danie1le.github.io/openscope/media/openscope-film.mp4) (2 min)
+
 A live [web display](#web-display) draws the channels in a browser, driving the engine with SCPI over WebSocket as [ADR 0001](docs/adr/0001-ui-speaks-scpi-over-websocket.md) describes. Observability is a planned follow-up and not part of v1.
 
 Further reading:
