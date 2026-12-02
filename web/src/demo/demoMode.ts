@@ -2,11 +2,9 @@
  * Demo mode (#103, ADR 0005): what the page built with `VITE_DEMO=1` connects to instead of the
  * engine. Only that build imports this module.
  */
-import { ScpiSocket, wallClock } from "../scpi/socket";
-import { CommandTree } from "./commandTree";
-import { simulatedCommands } from "./commands";
+import type { ScpiSocket } from "../scpi/socket";
 import { SimulatedEngine } from "./engine";
-import { simulatedOpener } from "./transport";
+import { engineOpener } from "./transport";
 
 /** What the Engine field shows in demo mode, read-only: the Simulated engine has no address. */
 export const DEMO_ENGINE = "demo: simulated engine";
@@ -30,11 +28,16 @@ const DEMO_SETUP = [
  * the demo's signals before the display reads from it. It ignores the URL and opens no WebSocket.
  */
 export function demoOpener(engine = new SimulatedEngine()): (url: string) => Promise<ScpiSocket> {
-  const open = simulatedOpener(new CommandTree(simulatedCommands(engine, wallClock)));
+  const open = engineOpener(engine);
   return async (url) => {
     const socket = await open(url);
     // One line: each line costs a task of ~4 ms in a browser, before the first frame.
-    await socket.run(DEMO_SETUP.join(";:"));
+    try {
+      await socket.run(DEMO_SETUP.join(";:"));
+    } catch (error) {
+      socket.close(); // LiveDisplay.connect cannot: it never receives this socket.
+      throw error;
+    }
     return socket;
   };
 }

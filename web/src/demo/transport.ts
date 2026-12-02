@@ -14,8 +14,10 @@
  * over 4096 bytes (-363). ScpiSocket sends neither.
  */
 import { EventListeners } from "../scpi/eventListeners";
-import { ScpiSocket, type WebSocketLike } from "../scpi/socket";
-import type { CommandTree } from "./commandTree";
+import { ScpiSocket, wallClock, type WebSocketLike } from "../scpi/socket";
+import { CommandTree } from "./commandTree";
+import { simulatedCommands } from "./commands";
+import type { SimulatedEngine } from "./engine";
 import { Session } from "./session";
 
 /** A WebSocket to a Simulated engine's command tree, with a Session of its own. */
@@ -77,4 +79,12 @@ export class SimulatedSocket implements WebSocketLike {
 /** LiveDisplay's `open` option for a Simulated engine: each connection is a new Session of `tree`. */
 export function simulatedOpener(tree: CommandTree): (url: string) => Promise<ScpiSocket> {
   return (url) => ScpiSocket.open(url, { createSocket: () => new SimulatedSocket(tree) });
+}
+
+/** The opener for `engine` itself: each connection is a Session of its command tree on `now`. */
+export function engineOpener(
+  engine: SimulatedEngine,
+  now: () => number = wallClock,
+): (url: string) => Promise<ScpiSocket> {
+  return simulatedOpener(new CommandTree(simulatedCommands(engine, now)));
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_ENGINE_URL } from "../scpi/socket";
+import { DEFAULT_ENGINE_URL, ScpiSocket } from "../scpi/socket";
 import { startEngine } from "../test/testEngine";
 import { demoOpener } from "./demoMode";
 import { SimulatedEngine } from "./engine";
@@ -9,6 +9,7 @@ const LATER = 30_000;
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("demoOpener", () => {
@@ -54,6 +55,14 @@ describe("demoOpener", () => {
     (await open("demo")).close();
     expect(engine.runState()).toBe("Running");
     expect(engine.isEnabled(3)).toBe(true);
+  });
+
+  it("closes the socket it opened and rejects when the setup line fails", async () => {
+    const failure = new Error("setup failed");
+    vi.spyOn(ScpiSocket.prototype, "run").mockRejectedValue(failure);
+    const close = vi.spyOn(ScpiSocket.prototype, "close");
+    await expect(demoOpener(new SimulatedEngine())("demo")).rejects.toBe(failure);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("opens no WebSocket: the page makes no network connection", async () => {

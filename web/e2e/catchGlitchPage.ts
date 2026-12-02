@@ -2,12 +2,9 @@
  * The page side of catchGlitch.spec.ts: a LiveDisplay on a Simulated engine, its frame loop
  * running and its frames drawn on animation frames, as the demo page runs them (#103).
  */
-import { CommandTree } from "../src/demo/commandTree";
-import { simulatedCommands } from "../src/demo/commands";
 import { SimulatedEngine } from "../src/demo/engine";
-import { simulatedOpener } from "../src/demo/transport";
+import { engineOpener } from "../src/demo/transport";
 import { LiveDisplay } from "../src/display/liveDisplay";
-import { wallClock } from "../src/scpi/socket";
 import type { Waveform } from "../src/scope/frame";
 import { glitchAt } from "../src/test/glitch";
 
@@ -32,10 +29,9 @@ function sleep(ms: number): Promise<void> {
 
 window.catchGlitches = async (count) => {
   const engine = new SimulatedEngine();
-  const tree = new CommandTree(simulatedCommands(engine, wallClock));
   let drawn: readonly Waveform[] = [];
   const live = new LiveDisplay({
-    open: simulatedOpener(tree),
+    open: engineOpener(engine),
     draw: (waveforms) => {
       drawn = waveforms;
     },
