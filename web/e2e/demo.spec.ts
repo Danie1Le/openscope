@@ -8,8 +8,10 @@ import { DEFAULT_ENGINE_URL } from "../src/scpi/socket";
 import { CHANNEL_COLORS } from "../src/scope/draw";
 import { CHANNELS } from "../src/scope/frame";
 
-/** Time for the display to draw several frames: a capture takes 10 ms, a frame line ~4 ms. */
+/** Time between two reads of the screen: several frames, as a capture takes 10 ms. */
 const SETTLE_MS = 300;
+/** How long a state may take to show on a slow runner. */
+const SHOWS_WITHIN_MS = 15_000;
 /** A link naming the engine the normal page would connect to at once. */
 const ENGINE_LINK = `/?engine=${DEFAULT_ENGINE_URL}`;
 
@@ -37,11 +39,16 @@ function screen(page: Page): Promise<string> {
   return page.getByTestId("screen").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
 }
 
-/** Whether the screen stays the same over SETTLE_MS while frames keep being drawn. */
-async function frozen(page: Page): Promise<boolean> {
+/** Whether the screen differs between two reads SETTLE_MS apart: frames are being drawn. */
+async function changing(page: Page): Promise<boolean> {
   const before = await screen(page);
   await page.waitForTimeout(SETTLE_MS);
-  return before === (await screen(page));
+  return before !== (await screen(page));
+}
+
+/** Waits until the screen is live (every frame a new capture) or frozen, whichever `live` asks. */
+function expectLive(page: Page, live: boolean, message: string): Promise<void> {
+  return expect.poll(() => changing(page), { message, timeout: SHOWS_WITHIN_MS }).toBe(live);
 }
 
 test("runs the Simulated engine in the page, with no network connection", async ({
@@ -60,15 +67,14 @@ test("runs the Simulated engine in the page, with no network connection", async 
   await expect(connection).toHaveText("connected");
   // Every channel's trace drawn: the setup turned CH2 to CH4 on.
   await expect.poll(async () => Math.min(...(await tracePixels(page)))).toBeGreaterThan(20);
-  expect(await frozen(page), "Running: each frame is a new capture").toBe(false);
+  await expectLive(page, true, "Running: each frame is a new capture");
 
-  // The catch's two lines and its capture take ~20 ms of the wait.
+  // That the frozen capture holds the glitch is pinned by catchGlitch.spec.ts.
   await page.getByRole("button", { name: "Catch a glitch" }).click();
-  await page.waitForTimeout(SETTLE_MS);
-  expect(await frozen(page), "Catch a glitch freezes its capture").toBe(true);
+  await expectLive(page, false, "Catch a glitch freezes its capture");
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  expect(await frozen(page), "Run goes live again").toBe(false);
+  await expectLive(page, true, "Run goes live again");
 
   // Stopped, so only the setup's RUN on connecting makes it live again.
   await page.getByRole("button", { name: "Stop", exact: true }).click();
@@ -76,8 +82,7 @@ test("runs the Simulated engine in the page, with no network connection", async 
   await expect(connection).toHaveText("disconnected");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(connection).toHaveText("connected");
-  await page.waitForTimeout(SETTLE_MS); // Past the first new frame, which replaces the old one.
-  expect(await frozen(page), "live again after reconnecting").toBe(false);
+  await expectLive(page, true, "live again after reconnecting");
 
   expect(elsewhere, "requests beyond the page's own assets").toEqual([]);
 });
