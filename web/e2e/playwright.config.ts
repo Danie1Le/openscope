@@ -10,7 +10,10 @@ export const PREVIEW_SERVER = {
   timeout: 120_000,
 };
 
-/** The end-to-end test: the built page, served by `vite preview`, against the real engine. */
+/**
+ * The end-to-end tests of the normal page, served by `vite preview`: live.spec.ts against the real
+ * engine, the others with none.
+ */
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",

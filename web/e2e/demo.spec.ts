@@ -59,9 +59,8 @@ test("runs the Simulated engine in the page, with no network connection", async 
   await expect.poll(async () => Math.min(...(await tracePixels(page)))).toBeGreaterThan(20);
   expect(await frozen(page), "Running: each frame is a new capture").toBe(false);
 
-  const catchGlitch = page.getByRole("button", { name: "Catch a glitch" });
-  await catchGlitch.click();
-  await expect(catchGlitch).toBeEnabled();
+  // The catch's two lines and its capture take ~20 ms of the wait.
+  await page.getByRole("button", { name: "Catch a glitch" }).click();
   await page.waitForTimeout(SETTLE_MS);
   expect(await frozen(page), "Catch a glitch freezes its capture").toBe(true);
 
@@ -69,10 +68,13 @@ test("runs the Simulated engine in the page, with no network connection", async 
   await page.waitForTimeout(SETTLE_MS);
   expect(await frozen(page), "Run goes live again").toBe(false);
 
+  // Stopped, so only the setup's RUN on connecting makes it live again.
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   await expect(connection).toHaveText("disconnected");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(connection).toHaveText("connected");
+  await page.waitForTimeout(SETTLE_MS); // Past the first new frame, which replaces the old one.
   expect(await frozen(page), "live again after reconnecting").toBe(false);
 
   expect(elsewhere, "requests beyond the page's own assets").toEqual([]);
