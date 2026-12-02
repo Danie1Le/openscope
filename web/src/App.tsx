@@ -195,7 +195,7 @@ function DemoBanner() {
       Demo mode: simulated signals running in your browser. The real system is a C++20 oscilloscope
       engine serving SCPI over TCP and WebSocket. See the{" "}
       <a href={`${repository}/docs/media/openscope-web.mp4`}>video</a> and the{" "}
-      <a href={`${repository}/docs/benchmarks.md#live-web-display-91`}>measured results</a>.
+      <a href={`${repository}/docs/benchmarks.md`}>measured results</a>.
     </p>
   );
 }

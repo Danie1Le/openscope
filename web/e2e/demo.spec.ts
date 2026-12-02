@@ -51,6 +51,16 @@ function expectLive(page: Page, live: boolean, message: string): Promise<void> {
   return expect.poll(() => changing(page), { message, timeout: SHOWS_WITHIN_MS }).toBe(live);
 }
 
+/** The banner is shown, not hidden or removed, and at the top of the page. */
+async function expectBannerShown(page: Page): Promise<void> {
+  const banner = page.getByRole("note");
+  await expect(banner).toBeVisible();
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+  });
+  await expect(banner).toBeInViewport();
+}
+
 test("runs the Simulated engine in the page, with no network connection", async ({
   page,
   baseURL,
@@ -72,9 +82,11 @@ test("runs the Simulated engine in the page, with no network connection", async 
   // That the frozen capture holds the glitch is pinned by catchGlitch.spec.ts.
   await page.getByRole("button", { name: "Catch a glitch" }).click();
   await expectLive(page, false, "Catch a glitch freezes its capture");
+  await expectBannerShown(page);
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expectLive(page, true, "Run goes live again");
+  await expectBannerShown(page);
 
   // Stopped, so only the setup's RUN on connecting makes it live again.
   await page.getByRole("button", { name: "Stop", exact: true }).click();
@@ -104,7 +116,7 @@ test("says it is a demo and where the real results are, and fits the screen", as
   );
   await expect(banner.getByRole("link", { name: "measured results" })).toHaveAttribute(
     "href",
-    "https://github.com/Danie1Le/openscope/blob/main/docs/benchmarks.md#live-web-display-91",
+    "https://github.com/Danie1Le/openscope/blob/main/docs/benchmarks.md",
   );
   await expect(banner.getByRole("button")).toHaveCount(0); // Nothing dismisses it.
   await expect(
@@ -126,4 +138,11 @@ test("says it is a demo and where the real results are, and fits the screen", as
     return { scrollWidth, clientWidth };
   });
   expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+
+  // Still shown after the page is used: scrolled to the bottom and back (the phone scrolls).
+  await page.evaluate(() => {
+    window.scrollTo(0, document.body.scrollHeight);
+  });
+  await expect(banner).toBeVisible();
+  await expectBannerShown(page);
 });
