@@ -48,15 +48,18 @@ describe("the built page", () => {
     expect(modules).toContain("src/demo/engine.ts");
   });
 
-  it("links its assets under the base path when VITE_BASE is set", async () => {
+  it("links its assets and icon under the base path when VITE_BASE is set", async () => {
     vi.stubEnv("VITE_BASE", "/openscope/");
-    expect(await builtIndexHtml()).toMatch(/(src|href)="\/openscope\/assets\/[^"]+"/);
+    const html = await builtIndexHtml();
+    expect(html).toMatch(/(src|href)="\/openscope\/assets\/[^"]+"/);
+    expect(html).toContain('href="/openscope/favicon.svg"');
   });
 
-  it("links its assets from the root otherwise", async () => {
+  it("links its assets and icon from the root otherwise", async () => {
     vi.stubEnv("VITE_BASE", undefined);
     const html = await builtIndexHtml();
     expect(html).toMatch(/(src|href)="\/assets\/[^"]+"/);
+    expect(html).toContain('href="/favicon.svg"');
     expect(html).not.toContain("/openscope/");
   });
 }, 60_000);

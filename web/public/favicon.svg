@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- CH1's trace on the screen, in the colours of src/scope/draw.ts. -->
+  <rect width="32" height="32" rx="6" fill="#0b0f14" />
+  <path d="M16 3v26M3 16h26" stroke="#2a3440" stroke-width="2" />
+  <path
+    d="M4 16C8 3 12 3 16 16S24 29 28 16"
+    fill="none"
+    stroke="#f2d544"
+    stroke-width="4"
+    stroke-linecap="round"
+  />
+</svg>
