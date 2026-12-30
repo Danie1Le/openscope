@@ -305,7 +305,8 @@ export class LiveDisplay {
   /**
    * Reads frames one line at a time, keeping the newest for the next animation frame. A hidden
    * page runs no animation frame, so it reads no waveform either: only the clock and channel
-   * states, every KEEP_ALIVE_MS, which keeps the Session open (#131).
+   * states, every KEEP_ALIVE_MS, which keeps the Session open unless the browser
+   * freezes the page (#131).
    */
   async #read(socket: ScpiSocket, generation: number): Promise<void> {
     while (generation === this.#generation) {

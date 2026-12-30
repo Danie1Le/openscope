@@ -518,6 +518,7 @@ describe("LiveDisplay on a hidden page", () => {
   });
 
   it("stops waiting and watching the page when it disconnects", async () => {
+    const watch = vi.spyOn(page, "addEventListener");
     const live = await connected();
     page.setHidden(true);
     await vi.advanceTimersByTimeAsync(1000);
@@ -525,7 +526,9 @@ describe("LiveDisplay on a hidden page", () => {
     const unwatch = vi.spyOn(page, "removeEventListener");
     live.disconnect();
     expect(vi.getTimerCount()).toBe(0);
-    expect(unwatch).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+    // The same function: removing any other one leaves the page holding this display.
+    expect(watch).toHaveBeenCalledTimes(1);
+    expect(unwatch).toHaveBeenLastCalledWith("visibilitychange", watch.mock.calls[0]?.[1]);
   });
 
   it("shows why the engine closed the connection, and connects again, all while hidden", async () => {
