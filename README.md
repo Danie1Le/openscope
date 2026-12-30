@@ -37,6 +37,8 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
+The presets run four tests at once, which can take up to about 2 GB of memory with `asan`; `ctest --preset asan -j 2` runs fewer.
+
 CMake reads `CXX` only when it creates a build directory, and every preset reuses `build/<preset>`. To pick or switch the compiler, configure with `--fresh`, which discards the cached configuration:
 
 ```sh
