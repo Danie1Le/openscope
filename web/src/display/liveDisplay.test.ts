@@ -422,7 +422,7 @@ describe("LiveDisplay commands", () => {
 });
 
 describe("LiveDisplay.catchGlitch", () => {
-  /** The lines themselves, not built from GLITCH: they are what the engine must receive. */
+  // The lines themselves, not built from GLITCH: they are what the engine must receive.
   /** The Single when CH2 is off, as it is on the fake engine; with CH2 on it is a plain SING. */
   const SINGLE_LINE = "CHAN2:DISP ON;:SING";
   const GLITCH_LINE = "SOUR2:FAUL GLIT,1.5,20";
