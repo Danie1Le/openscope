@@ -196,7 +196,7 @@ jobs:
     # its name, so the name stays.
     name: Clang debug + clang-tidy
     runs-on: ubuntu-24.04
-    # Runner speed varies: with a compile and ctest on top, this took 17 to 28 minutes.
+    # The analysis alone takes 14 to 17 minutes, and runner speed varies widely.
     timeout-minutes: 40
     env:
       CXX: clang++-18
