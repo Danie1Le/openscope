@@ -241,6 +241,8 @@ Every one of the 40 results (10 measurements on 4 channels) has the same status 
 - "Catch a glitch", pressed after the measurement and an `*RST`, not turning CH2 on, or not freezing a capture whose CH2 holds the whole 1.5 V, 20-sample spike within 3 presses. Only the first press starts with CH2 off. After each press CH2 is read over TCP as ASCII, every 250 ms for up to 1.5 s, and once the spike is found it is read again 100 ms later;
 - the engine not exiting with status 0 (a crash shows as its signal).
 
+A second test in the file, after the measurement, hides the page and checks that it asks for no waveform, stays connected and draws again once shown ([#131](https://github.com/Danie1Le/openscope/issues/131)). Headless Chromium never hides a page by itself, so the test sets `document.hidden` and sends `visibilitychange`.
+
 ```sh
 CXX=g++-14 cmake --preset release && cmake --build --preset release --target openscope_engine_main
 cd web && npm ci && npx playwright install --with-deps chromium   # the Playwright version package-lock.json pins
@@ -254,7 +256,7 @@ How it measures:
   - It then reconnects, so the page's statistics start afresh, and waits for a frame before the measurement period begins.
   - At the end it reads the settings back over TCP: `ACQ:SRAT?;POIN?` and every channel's state.
 - **Measurement period.** At least 30 s, timed on the test's monotonic clock. Past 30 s it goes on, checked each second, until it holds all 1000 delays the page keeps (see Percentiles), up to a cap of 120 s. So a slow display is measured for longer, not failed: below about 33 fps, 30 s holds fewer than 1000 frames.
-  - Each display frame is one SCPI line, read as soon as the previous one is answered: `SYST:CLOC?`, every channel's state, then `WAV:PRE?` and `WAV:DATA?` (float32) for each enabled channel.
+  - Each display frame is one SCPI line, read as soon as the previous one is answered while the page is visible, as it is here: `SYST:CLOC?`, every channel's state, then `WAV:PRE?` and `WAV:DATA?` (float32) for each enabled channel.
   - The newest frame read is drawn on each `requestAnimationFrame`.
   - Frames drawn and frames the engine answered with an error are counted from the period's start.
 - **Frame rate.** The average is the frames drawn in the period divided by its length. The final rate is the page's own reading at the end: frames per second over the last second of `requestAnimationFrame` timestamps.

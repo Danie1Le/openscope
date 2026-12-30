@@ -1,7 +1,8 @@
 /**
  * The live display's controller: connects to the engine, aligns clocks, reads frames as fast as
- * the engine answers, draws the newest on each animation frame and measures the result (#91).
- * React renders its state; it holds no React code so tests can drive it with a fake engine.
+ * the engine answers while the page is visible, draws the newest on each animation frame and
+ * measures the result (#91). React renders its state; it holds no React code so tests can
+ * drive it with a fake engine.
  */
 import { type ClockOffset, endToEndDelay, measureClockOffset } from "../metrics/clock";
 import { FrameRate, RollingStats, type Summary } from "../metrics/metrics";
@@ -27,6 +28,13 @@ export const GLITCH = { channel: 2, volts: 1.5, samples: 20 } as const;
  * 2 to 10 ms after it lands inside the Single's capture (ADR 0005).
  */
 const GLITCH_DELAY_MS = 5;
+
+/**
+ * How long a hidden page goes without a line before it sends one, so the engine does not drop it
+ * as idle (after 300 s by default). Browsers run a hidden page's timers as rarely as once a
+ * minute: at 30 s each such minute sends one, while at 60 s only every other minute would (#131).
+ */
+const KEEP_ALIVE_MS = 30_000;
 
 /** What the page shows about the connection and the channels; it changes with each event. */
 export interface DisplayState {
@@ -60,7 +68,7 @@ export function canCatchGlitch(state: DisplayState): boolean {
 export interface DisplayMetrics {
   /** Frames drawn since connecting. */
   readonly frames: number;
-  /** Display frames drawn per second over the last second. */
+  /** Display frames drawn per second over the last second; 0 while the page is hidden. */
   readonly framesPerSecond: number;
   /** End-to-end delay over the newest frames: engine stamp to the end of the draw calls. */
   readonly delayMs: Summary | null;
@@ -79,6 +87,9 @@ declare global {
   }
 }
 
+/** The part of `document` that says whether the page is hidden, with `visibilitychange` events. */
+type PageVisibility = EventTarget & { readonly hidden: boolean };
+
 /** What a LiveDisplay draws with; the rest are test seams with browser defaults. */
 export interface LiveDisplayOptions {
   /** Draws one frame's waveforms. */
@@ -89,6 +100,8 @@ export interface LiveDisplayOptions {
   readonly animationFrame?: (callback: (time: number) => void) => void;
   /** The wall clock in milliseconds since the Unix epoch, as ScpiSocket reads it. */
   readonly now?: () => number;
+  /** The page the display is on; `document`. */
+  readonly page?: PageVisibility;
   /** SYST:CLOC? round trips in the clock handshake. */
   readonly handshakeSamples?: number;
   /** Milliseconds to wait after a frame line the engine answered with an error. */
@@ -108,6 +121,7 @@ export class LiveDisplay {
   readonly #open: (url: string) => Promise<ScpiSocket>;
   readonly #animationFrame: (callback: (time: number) => void) => void;
   readonly #now: () => number;
+  readonly #page: PageVisibility;
   readonly #handshakeSamples: number;
   readonly #retryDelayMs: number;
 
@@ -121,11 +135,24 @@ export class LiveDisplay {
   #frameLine: Promise<unknown> = Promise.resolve();
   /** Settles when the catch in progress ends; the frame loop sends no line until then. */
   #catching: Promise<void> | null = null;
+  /** Ends the frame loop's wait while the page is hidden. */
+  #wake: () => void = () => undefined;
+  /** Goes up each time the page is hidden or shown, so a frame asked for before that is dropped. */
+  #visibilityChanges = 0;
   #frames = 0;
   #errorFrames = 0;
   #framesPerSecond = 0;
   #frameRate = new FrameRate();
   #delays = new RollingStats(DELAYS_KEPT);
+
+  /** Starts afresh as the page is hidden or shown, so the hidden time counts neither as a frame's delay nor in the frame rate. */
+  readonly #visibilityChanged = () => {
+    this.#visibilityChanges += 1;
+    this.#pending = null;
+    this.#frameRate = new FrameRate();
+    this.#framesPerSecond = 0;
+    this.#wake();
+  };
 
   constructor(options: LiveDisplayOptions) {
     this.#draw = options.draw;
@@ -133,6 +160,7 @@ export class LiveDisplay {
     this.#animationFrame =
       options.animationFrame ?? ((callback) => requestAnimationFrame(callback));
     this.#now = options.now ?? wallClock;
+    this.#page = options.page ?? document;
     this.#handshakeSamples = options.handshakeSamples ?? 16;
     this.#retryDelayMs = options.retryDelayMs ?? 100;
   }
@@ -183,6 +211,7 @@ export class LiveDisplay {
     socket.onClose = (reason) => {
       this.#end(generation, reason);
     };
+    this.#page.addEventListener("visibilitychange", this.#visibilityChanged);
     this.#update({ connection: "connected" });
     this.#animate(generation);
     void this.#read(socket, generation);
@@ -273,11 +302,19 @@ export class LiveDisplay {
     }
   }
 
-  /** Reads frames one line at a time, keeping the newest for the next animation frame. */
+  /**
+   * Reads frames one line at a time, keeping the newest for the next animation frame. A hidden
+   * page runs no animation frame, so it reads no waveform either: only the clock and channel
+   * states, every KEEP_ALIVE_MS, which keeps the Session open unless the browser
+   * freezes the page (#131).
+   */
   async #read(socket: ScpiSocket, generation: number): Promise<void> {
     while (generation === this.#generation) {
+      if (this.#page.hidden) await this.#untilShownOrKeepAlive();
       while (this.#catching !== null) await this.#catching;
-      const channels = CHANNELS.filter((channel) => this.#state.enabled[channel - 1]);
+      const { hidden } = this.#page;
+      const changes = this.#visibilityChanges;
+      const channels = CHANNELS.filter((channel) => !hidden && this.#state.enabled[channel - 1]);
       try {
         const query = socket.query(frameLine(channels));
         this.#frameLine = query;
@@ -285,11 +322,16 @@ export class LiveDisplay {
         const frame = parseFrame(reply, channels);
         if (generation !== this.#generation) return;
         if (frame === null) continue; // Read from two captures: the next frame reads again.
-        this.#pending = frame;
+        if (!hidden && changes === this.#visibilityChanges) this.#pending = frame;
         // Only on a change: each update renders the page again, and frames come every few ms.
-        const { enabled, frameError } = this.#state;
-        if (frameError !== null || frame.enabled.some((on, index) => on !== enabled[index])) {
-          this.#update({ enabled: frame.enabled, frameError: null });
+        const { enabled } = this.#state;
+        // A keep-alive reads no waveform, so it cannot say that a frame line's error is over.
+        const frameError = hidden ? this.#state.frameError : null;
+        if (
+          frameError !== this.#state.frameError ||
+          frame.enabled.some((on, index) => on !== enabled[index])
+        ) {
+          this.#update({ enabled: frame.enabled, frameError });
         }
       } catch (error) {
         if (generation !== this.#generation) return;
@@ -303,6 +345,17 @@ export class LiveDisplay {
         await delay(this.#retryDelayMs);
       }
     }
+  }
+
+  /** Resolves once the page is shown, and at the latest after KEEP_ALIVE_MS. */
+  #untilShownOrKeepAlive(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, KEEP_ALIVE_MS);
+      this.#wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
   }
 
   /** Draws the newest frame, if a new one came, on each animation frame. */
@@ -335,6 +388,8 @@ export class LiveDisplay {
     this.#generation += 1;
     this.#socket?.close();
     this.#socket = null;
+    this.#page.removeEventListener("visibilitychange", this.#visibilityChanged);
+    this.#wake();
     this.#catching = null;
     this.#pending = null;
     this.#framesPerSecond = 0;
