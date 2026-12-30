@@ -17,6 +17,8 @@ TEST(AsciiTest, CharacterClassesCoverExactlyTheirRanges) {
   EXPECT_FALSE(is_letter('0') || is_letter('_') || is_letter('\0'));
   EXPECT_TRUE(is_digit('0') && is_digit('9'));
   EXPECT_FALSE(is_digit('/') || is_digit(':') || is_digit('\0'));
+  EXPECT_TRUE(is_space('\0') && is_space('\n') && is_space(' '));
+  EXPECT_FALSE(is_space('!') || is_space('\x7F') || is_space('\x80') || is_space('\xFF'));
 }
 
 TEST(AsciiTest, ToUpperUpperCasesAsciiLettersOnly) {
