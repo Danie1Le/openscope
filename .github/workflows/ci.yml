@@ -116,9 +116,7 @@ jobs:
   build-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
-    # 20 minutes unless the entry sets timeout. The tidy entry sets 40: its build alone took 11 to 18
-    # minutes on runners of varying speed (Ninja already uses every core), so 20 left no headroom.
-    timeout-minutes: ${{ matrix.timeout || 20 }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -127,12 +125,6 @@ jobs:
           # the line coverage of the ctest run (the coverage preset pins clang++-18).
           - { name: GCC debug, preset: debug, cxx: g++-14 }
           - { name: GCC release, preset: release, cxx: g++-14, pytest: true }
-          # clang-tidy runs on every translation unit as it compiles; .clang-tidy makes findings errors.
-          - name: Clang debug + clang-tidy
-            preset: debug
-            cxx: clang++-18
-            configure-args: -DCMAKE_CXX_CLANG_TIDY=clang-tidy-18
-            timeout: 40
           - { name: ASan + UBSan, preset: asan, cxx: clang++-18, pytest: true }
           - { name: TSan, preset: tsan, cxx: clang++-18 }
           - { name: Coverage (gate), preset: coverage, cxx: clang++-18, coverage: true }
@@ -148,7 +140,7 @@ jobs:
       # The runner's high ASLR entropy breaks TSan ("unexpected memory mapping").
       - if: matrix.preset == 'tsan'
         run: sudo sysctl vm.mmap_rnd_bits=28
-      - run: cmake --preset ${{ matrix.preset }} ${{ matrix.configure-args }}
+      - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }}
       # The client's tests and the TCP suite (spec seam 2): every test starts the engine built
@@ -194,6 +186,25 @@ jobs:
         with:
           name: llvm-cov-report
           path: build/coverage/coverage-report.txt
+
+  clang-tidy:
+    # Analyses only. The other Clang jobs compile the same files with warnings as errors, and
+    # Coverage (gate) runs ctest on a clang++-18 debug build. The main ruleset requires this job by
+    # its name, so the name stays.
+    name: Clang debug + clang-tidy
+    runs-on: ubuntu-24.04
+    # Runner speed varies: with a compile and ctest on top, this took 17 to 28 minutes.
+    timeout-minutes: 40
+    env:
+      CXX: clang++-18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-vcpkg
+      # Writes build/debug/compile_commands.json, which lists every file under src/ and tests/.
+      - run: cmake --preset debug
+      # One process per core. It checks every file, then fails if any had a finding: .clang-tidy
+      # makes each one an error.
+      - run: run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -quiet -p build/debug
 
   fuzz:
     name: Fuzz smoke (60 s)
