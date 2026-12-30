@@ -6,7 +6,7 @@ Examples in the grammar sections may use commands that later releases add to sho
 
 ## Connecting
 
-The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource `TCPIP0::localhost::5025::SOCKET`); its command-line options change the address, port and idle timeout. With `--ws-port` it also serves the same SCPI over [WebSocket](#websocket), for the web display. The rules below hold for both transports; the WebSocket section adds what differs.
+The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource `TCPIP0::localhost::5025::SOCKET`, see [PyVISA](#pyvisa)); its command-line options change the address, port and idle timeout. With `--ws-port` it also serves the same SCPI over [WebSocket](#websocket), for the web display. The rules below hold for both transports; the WebSocket section adds what differs.
 
 - Each connection is one Session with its own error queue, waveform-transfer and FFT settings.
 - A connection's lines run in the order they arrive, each once the one before it has replied. A reply is one line ending in `\n`. Lines that do not reply send nothing back.
@@ -23,6 +23,30 @@ The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource 
 - TCP keepalive probes a silent connection after 30 s, 3 times 5 s apart: a client whose host loses power or network, sending no FIN or RST, is closed within about 45 s, even while it waits on `*OPC?` (unless it sent 4 KB or more behind that line, as above).
 - No command runs a program or reads or writes a file.
 - The engine logs connects, refused connections, disconnects (with the reason), over-long lines and I/O errors to standard error, one JSON object per line. The `listening` event names the `transport`: `tcp` or `websocket`.
+
+### PyVISA
+
+A script that uses PyVISA directly needs these settings; [`openscope-client`](../README.md#python-client) makes them itself.
+
+```python
+import pyvisa
+
+manager = pyvisa.ResourceManager("@py")  # pyvisa-py; leave "@py" out to use an installed VISA
+with manager.open_resource(
+    "TCPIP0::localhost::5025::SOCKET",
+    read_termination="\n",
+    write_termination="\n",
+    timeout=30_000,  # milliseconds
+) as scope:
+    scope.write("ACQ:POIN 1048576")  # the longest record
+    scope.query("SING;*OPC?")  # replies once the capture is complete
+    scope.write("WAV:FORM REAL")
+    volts = scope.query_binary_values("WAV:DATA?", datatype="f", is_big_endian=False)
+```
+
+- **Terminations.** Set both to `\n`. A SOCKET resource has no read termination by default, so a query waits for the timeout and fails although its reply has arrived.
+- **Timeout.** PyVISA's default is 2 s. Raise it for long records: at 1 MS/s the longest takes over 1 s to capture, and `WAV:DATA?` then sends 4 MiB as `REAL` or up to 16 MiB as `ASC`.
+- **Binary data.** `WAV:FORM REAL` sends 4 bytes a sample, `ASC` up to 16 that then have to be parsed. The values are float32 (`datatype="f"`), least significant byte first (`is_big_endian=False`), as [Waveform transfer](#waveform-transfer) describes.
 
 ### WebSocket
 

@@ -73,7 +73,7 @@ cmake --preset release                              # configure
 cmake --build --preset release                      # builds build/release/src/openscope-engine
 build/release/src/openscope-engine                  # 127.0.0.1:5025
 build/release/src/openscope-engine --port 0         # a free port, named in the "listening" log line
-build/release/src/openscope-engine --ws-port 8765   # also WebSocket on 127.0.0.1:8765, for the web display
+build/release/src/openscope-engine --ws-port 5026   # also WebSocket on 127.0.0.1:5026, for the web display
 ```
 
 | Option | Default | Meaning |
