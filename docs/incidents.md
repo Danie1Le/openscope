@@ -36,7 +36,7 @@ Short notes on real bugs that a sanitizer, the fuzzer, the soak test or another 
 
 ## Longer fuzz runs
 
-The CI fuzz smoke runs 60 s on every pull request. Longer runs are done on demand (README, Fuzzing) and recorded here.
+The CI fuzz smoke runs 60 s on every pull request that changes the C++ code. Longer runs are done on demand (README, Fuzzing) and recorded here.
 
 | Date | Target | Commit | Length | Executions | Corpus | Result |
 |---|---|---|---|---|---|---|
