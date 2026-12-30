@@ -684,6 +684,39 @@ describe("LiveDisplay.catchGlitch", () => {
     },
   );
 
+  it("keeps the 5 ms when pressed with no frame line on the wire, though the browser holds timers and replies back until it has drawn the press", async () => {
+    const live = await connected();
+    engine.frameErrors = ['-230,"Data corrupt or stale"']; // As after *RST, before a capture.
+    await vi.advanceTimersByTimeAsync(5 * REPLY_MS);
+    expect(live.metrics().errorFrames).toBe(1); // The frame loop waits, with nothing on the wire.
+    const drawnAt = now() + 15; // The fake engine's replies are timers too.
+    const { setTimeout } = globalThis;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((run: () => void, ms = 0) =>
+      setTimeout(run, Math.max(ms, drawnAt - now())),
+    );
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(40);
+    await catching;
+    expect(commands(engine)).toEqual([SINGLE_LINE, GLITCH_LINE]);
+    const single = engine.arrivedAt.get(SINGLE_LINE) ?? NaN;
+    expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(5);
+  });
+
+  it("sends the Single as soon as the frame line on the wire has its answer", async () => {
+    const live = await connected();
+    engine.replyMs = 3; // Under the clamp below, so a timer started at the press shows too.
+    await vi.advanceTimersByTimeAsync(REPLY_MS + 1); // A frame line is on its way to its answer.
+    const frameSentAt = engine.arrivedAt.get(engine.lines.at(-1) ?? "") ?? NaN;
+    const { setTimeout } = globalThis; // With the browser's clamp, so a timer of its own shows.
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((run: () => void, ms = 0) =>
+      setTimeout(run, Math.max(ms, 4)),
+    );
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(60);
+    await catching;
+    expect((engine.arrivedAt.get(SINGLE_LINE) ?? NaN) - frameSentAt).toBe(3);
+  });
+
   it("sends a plain Single when CH2 is on, which keeps the measurement statistics, with the same 5 ms to the glitch", async () => {
     const live = await connected();
     engine.enabled = [true, true, false, false];

@@ -6,7 +6,7 @@ Examples in the grammar sections may use commands that later releases add to sho
 
 ## Connecting
 
-The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource `TCPIP0::localhost::5025::SOCKET`); its command-line options change the address, port and idle timeout. With `--ws-port` it also serves the same SCPI over [WebSocket](#websocket), for the web display. The rules below hold for both transports; the WebSocket section adds what differs.
+The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource `TCPIP0::localhost::5025::SOCKET`, see [PyVISA](#pyvisa)); its command-line options change the address, port and idle timeout. With `--ws-port` it also serves the same SCPI over [WebSocket](#websocket), for the web display. The rules below hold for both transports; the WebSocket section adds what differs.
 
 - Each connection is one Session with its own error queue, waveform-transfer and FFT settings.
 - A connection's lines run in the order they arrive, each once the one before it has replied. A reply is one line ending in `\n`. Lines that do not reply send nothing back.
@@ -24,12 +24,36 @@ The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource 
 - No command runs a program or reads or writes a file.
 - The engine logs connects, refused connections, disconnects (with the reason), over-long lines and I/O errors to standard error, one JSON object per line. The `listening` event names the `transport`: `tcp` or `websocket`.
 
+### PyVISA
+
+A script that uses PyVISA directly needs these settings; [`openscope-client`](../README.md#python-client) makes them itself.
+
+```python
+import pyvisa
+
+manager = pyvisa.ResourceManager("@py")  # pyvisa-py; leave "@py" out to use an installed VISA
+with manager.open_resource(
+    "TCPIP0::localhost::5025::SOCKET",
+    read_termination="\n",
+    write_termination="\n",
+    timeout=30_000,  # milliseconds
+) as scope:
+    scope.write("ACQ:POIN 1048576")  # the longest record
+    scope.query("SING;*OPC?")  # replies once the capture is complete
+    scope.write("WAV:FORM REAL")
+    volts = scope.query_binary_values("WAV:DATA?", datatype="f", is_big_endian=False)
+```
+
+- **Terminations.** Set both to `\n`. A SOCKET resource has no read termination by default, so a query waits for the timeout and fails although its reply has arrived.
+- **Timeout.** PyVISA's default is 2 s. Raise it for long records: at 1 MS/s the longest takes over 1 s to capture, and `WAV:DATA?` then sends 4 MiB as `REAL` or up to 16 MiB as `ASC`.
+- **Binary data.** `WAV:FORM REAL` sends 4 bytes a sample, `ASC` up to 16 that then have to be parsed. The values are float32 (`datatype="f"`), least significant byte first (`is_big_endian=False`), as [Waveform transfer](#waveform-transfer) describes.
+
 ### WebSocket
 
 Started with `--ws-port <port>`, the engine also accepts WebSocket connections on that port, at the same address and with the same idle timeout (ADR 0001). The web display drives the instrument this way, with the same SCPI text through the same parser and command tree; nothing else is served.
 
 - **Upgrade and Origin check.** A connection starts with a WebSocket upgrade request (RFC 6455) on any path. It must carry exactly one `Origin` header, equal byte for byte to one of the allowed origins: those given with `--ws-origin`, which can be repeated, or by default `http://localhost:5173` and `http://127.0.0.1:5173`, the web display's dev server. A request with no `Origin`, with two, or with any other value is answered `403 Forbidden` and closed, so a page on another site cannot drive the instrument through the user's browser (cross-site WebSocket hijacking). Any other HTTP request is answered `400 Bad Request` and closed. Both are logged as `refuse` events with the reason (and the `Origin` received, for a 403); a connection only becomes a Session, with a `connect` event, once its upgrade is accepted.
-- **Lines.** Each text message is one line, without its terminator: a trailing `\n` or `\r\n` is dropped if present. A `\n` anywhere else in the message is a syntax error (`-102`), as inside a line. A line over 4096 bytes queues `-363`, as over TCP.
+- **Lines.** Each text message is one line, without its terminator: a trailing `\n` or `\r\n` is dropped if present. A `\n` anywhere else in the message is a syntax error (`-102`), as inside a line, even in a string or block, and nothing in the message runs. A line over 4096 bytes queues `-363`, as over TCP.
 - **Replies.** Each line that has a reply gets exactly one binary message back, holding the bytes a TCP client gets without the final `\n` (a `WAV:DATA?` block arrives whole, every byte as sent). A line without a reply sends nothing.
 - **Closing.** A binary message from the client closes the connection with status 1003 (unsupported data), and a message longer than 4098 bytes (a 4096-byte line and its `\r\n`) with 1009 (message too big). A text message that is not valid UTF-8 closes it with 1007, as RFC 6455 requires. A binary message ends the Session at once. In the other cases, and when the client sends a close frame, the engine sends its close frame and ends the Session once the client has closed TCP, or after 1 s if it has not (the `disconnect` reason is then `closing handshake timed out`). Either way a line still waiting on `*OPC?` or `*WAI` is dropped. A connection that stays idle is closed without a close frame (a browser reports 1006), as is one the engine refuses for the client limit, before its upgrade.
 - **Limits.** As over TCP, counted apart from the TCP connections: at most 8 WebSocket connections, the idle timeout (which also bounds an upgrade request that never completes), and a disconnect ends the Session at once. As over TCP, a client that sends 4 KB or more of messages behind a line waiting on `*OPC?` or `*WAI` and then disconnects is noticed only when that line ends.
@@ -102,7 +126,7 @@ No OpenScope command takes these IEEE 488.2 data types, but they are parsed as a
 
 - Strings in double or single quotes, with the quote doubled inside: `"text"`, `'it''s'`.
 - Non-decimal numbers: `#H1F`, `#Q17`, `#B101` (letter in either case).
-- Definite-length blocks, `#` then a digit n from 1 to 9, then n digits giving the length, then exactly that many bytes of any value: `#15hello`.
+- Definite-length blocks, `#` then a digit n from 1 to 9, then n digits giving the length, then exactly that many bytes of any value but `\n`, which no line can hold: `#15hello`. A `\r` right before the final `\n` belongs to the terminator, not to the block.
 - Indefinite-length blocks, `#0` then any bytes up to the end of the line. A `;` inside one is data, so nothing after `#0` on the line runs as a command.
 
 A malformed one is a syntax error: an unclosed string, `#H` without digits, a block shorter than its length, or anything but white space, `,` or `;` straight after it.
@@ -113,7 +137,7 @@ The numeric keywords `MIN`, `MAX` and `DEF` are not accepted. Where a number is 
 
 ### Syntax errors
 
-Besides the cases above, these are syntax errors (`-102`), and nothing on the line runs: an empty command (a leading `;`, `;;`, or a trailing `;` before the end of the line), a doubled or trailing `:` in a header (`::SYST:ERR?`, `SYST:ERR?:`), a `,` with no parameter after it (`FREQ 1,`), and `\n` inside a line.
+Besides the cases above, these are syntax errors (`-102`), and nothing on the line runs: an empty command (a leading `;`, `;;`, or a trailing `;` before the end of the line), a doubled or trailing `:` in a header (`::SYST:ERR?`, `SYST:ERR?:`), a `,` with no parameter after it (`FREQ 1,`), and `\n` anywhere inside a line, a string or block included.
 
 ## Error queue
 

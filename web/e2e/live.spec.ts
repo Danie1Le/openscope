@@ -2,8 +2,9 @@
  * The live display against the real engine (#91): it connects over WebSocket, draws frames of
  * every channel, and reports the frame rate and end-to-end delay it measured, which this test
  * writes to a JSON file for the CI job summary and docs/benchmarks.md. Then "Catch a glitch",
- * pressed on an engine at its *RST settings, must turn CH2 on and freeze a capture that holds its
- * spike (#103, #130). Last, a hidden page must stop asking for waveforms and stay connected (#131).
+ * pressed on an engine just reset, with CH2 off and with it on, must freeze a capture that holds its
+ * spike (#103, #130, #153). Last, a hidden page must stop asking for waveforms and stay connected
+ * (#131).
  */
 import { writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
@@ -36,8 +37,13 @@ const MAX_CLOCK_STEP_MS = 5;
 /** How long the glitch's capture must stay the latest: ten 10 ms captures, were it Running. */
 const FROZEN_FOR_MS = 100;
 
-/** The most presses of "Catch a glitch" before the test gives up: each is an independent catch. */
-const MAX_PRESSES = 3;
+/** The presses of "Catch a glitch" that start with CH2 off, and as many again with it on. */
+const PRESSES = 5;
+/**
+ * How many of those PRESSES may show no spike: a busy runner can delay the glitch past the capture.
+ * Before #153 about 1 press in 16 with CH2 off showed it, so 4 of 5 would not pass by luck.
+ */
+const MAX_MISSES = 1;
 /** How long one press waits for its spike, and how often it looks; the capture is final once it ends. */
 const PRESS_WAIT_MS = 1_500;
 const PRESS_POLL_MS = 250;
@@ -76,6 +82,35 @@ function metrics(page: Page): Promise<DisplayMetrics> {
     if (read === undefined) throw new Error("the page exposes no metrics");
     return read;
   });
+}
+
+/**
+ * Resets the engine, puts CH2 on or off, and presses "Catch a glitch" once the page shows that.
+ * Returns where the frozen capture holds the whole spike, or null when it shows none in time.
+ */
+async function catchAfterReset(page: Page, tcpPort: number, ch2On: boolean) {
+  const glitch = async () => glitchAt(glitchSamples(await query(tcpPort, GLITCH_QUERY)));
+  const ch2 = page.getByLabel("CH2", { exact: true });
+  const state = ch2On ? "ON" : "OFF";
+  expect(await query(tcpPort, `*RST;:CHAN2:DISP ${state};DISP?`)).toBe(ch2On ? "1" : "0");
+  // After the reset a frame line finds no capture yet, and the page waits 100 ms before the next.
+  // The press relies on landing inside that wait, with no line on the wire: that failed in #153.
+  // With CH2 off, the page shows it from that frame line on. With CH2 on it may show it already,
+  // so nothing here waits for the reset to be seen, and nothing checks that the press was in time.
+  await expect(ch2).toBeChecked({ checked: ch2On });
+  await page.getByRole("button", { name: "Catch a glitch" }).click();
+  const pressed = performance.now();
+  let caughtAt = await glitch();
+  while (caughtAt === null && performance.now() - pressed < PRESS_WAIT_MS) {
+    await page.waitForTimeout(PRESS_POLL_MS);
+    caughtAt = await glitch();
+  }
+  await expect(ch2).toBeChecked();
+  if (caughtAt !== null) {
+    await page.waitForTimeout(FROZEN_FOR_MS);
+    frozenGlitchAt(caughtAt, await glitch());
+  }
+  return caughtAt;
 }
 
 test("draws live frames of every channel and measures frame rate and delay", async ({
@@ -164,35 +199,19 @@ test("draws live frames of every channel and measures frame rate and delay", asy
   }
   expect(Number.isFinite(end.clockOffsetMs)).toBe(true);
 
-  // Catch a glitch (#103, ADR 0005), after the measurements so it changes none of them: the
-  // Single's capture holds the whole spike on CH2, and stays the latest capture once Stopped.
-  // Each press is its own catch: the glitch must land 2 to 10 ms into the Single, which a busy
-  // runner can miss, so a press that finds no spike in its short wait is followed by another.
-  const glitch = async () => glitchAt(glitchSamples(await query(tcpPort, GLITCH_QUERY)));
-  // As on a freshly started engine, CH2 is off, and the page shows it: the button turns it on.
-  const ch2 = page.getByLabel("CH2", { exact: true });
-  expect(await query(tcpPort, "*RST;:CHAN2:DISP?")).toBe("0");
-  await expect(ch2).not.toBeChecked();
-  let presses = 0;
-  let caughtAt: number | null = null;
-  while (caughtAt === null && presses < MAX_PRESSES) {
-    presses += 1;
-    await page.getByRole("button", { name: "Catch a glitch" }).click();
-    const pressed = performance.now();
-    caughtAt = await glitch();
-    while (caughtAt === null && performance.now() - pressed < PRESS_WAIT_MS) {
-      await page.waitForTimeout(PRESS_POLL_MS);
-      caughtAt = await glitch();
-    }
+  // Catch a glitch (#103, ADR 0005), after the measurements so it changes none of them. Every press
+  // starts from a reset, so none can pass on the CH2 state that the one before it left.
+  // For each press, the sample of the capture where the spike starts, or null when it shows none.
+  const spikes: Record<"ch2Off" | "ch2On", (number | null)[]> = { ch2Off: [], ch2On: [] };
+  for (let press = 0; press < PRESSES; press += 1) {
+    spikes.ch2Off.push(await catchAfterReset(page, tcpPort, false));
+    spikes.ch2On.push(await catchAfterReset(page, tcpPort, true));
   }
-  writeResults({ glitchPresses: presses, glitchCaught: caughtAt !== null });
-  expect(
-    caughtAt,
-    `a capture holding the glitch on CH2 within ${String(MAX_PRESSES)} presses`,
-  ).not.toBeNull();
-  await expect(ch2).toBeChecked();
-  await page.waitForTimeout(FROZEN_FOR_MS);
-  frozenGlitchAt(caughtAt, await glitch());
+  writeResults({ glitchSpikes: spikes });
+  const enough = PRESSES - MAX_MISSES;
+  const caught = (of: (number | null)[]) => of.filter((at) => at !== null).length;
+  expect(caught(spikes.ch2Off), "spikes caught with CH2 off").toBeGreaterThanOrEqual(enough);
+  expect(caught(spikes.ch2On), "spikes caught with CH2 on").toBeGreaterThanOrEqual(enough);
 });
 
 test("asks for no waveform while the page is hidden, stays connected, and is live again after", async ({

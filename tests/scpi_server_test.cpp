@@ -104,6 +104,21 @@ TEST_F(ScpiServerTest, LinesSplitAcrossWritesOrSharingOneRunInOrder) {
   EXPECT_EQ(client.read_line(), "0.2;" + std::string(kNoErrorReply));  // Empty lines do nothing.
 }
 
+// Unlike a WebSocket message, a TCP line cannot hold a `\n`: it ends the line in a string or block
+// too, and what follows is the next line.
+TEST_F(ScpiServerTest, NewlineInsideAStringOrBlockEndsTheLine) {
+  for (const char* data : {"\"a", "#13a"}) {
+    Client client(port());
+
+    client.send(std::string("SOUR1:FREQ ") + data + "\nCHAN1:OFFS 0.2;OFFS?\n");
+
+    EXPECT_EQ(client.read_line(), "0.2") << data;
+    EXPECT_EQ(client.query("SYST:ERR?;ERR?"),
+              std::string(test::kSyntaxErrorReply) + ";" + kNoErrorReply)
+        << data;
+  }
+}
+
 TEST_F(ScpiServerTest, ManyPipelinedLinesAllReplyInOrder) {
   Client client(port());
   std::string lines;

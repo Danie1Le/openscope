@@ -41,8 +41,8 @@ constexpr std::string_view kNewline = "\n";
 /// - The first two bytes of a TLS handshake record. SCPI counts both as white space, so this alone
 ///   can refuse a valid line, but no client has a reason to start one with them.
 bool is_http_or_tls(std::string_view line) {
-  const auto is_space = [](char c) { return static_cast<unsigned char>(c) <= ' '; };
-  const auto ends_method = [&](char c) { return is_space(c) || c == ':'; };
+  using scpi::ascii::is_space;
+  const auto ends_method = [](char c) { return is_space(c) || c == ':'; };
   const std::string_view after_method(std::ranges::find_if(line, ends_method), line.end());
   const bool host_header =
       line.size() > 5 && is_space(line[5]) && scpi::ascii::to_upper(line.substr(0, 5)) == "HOST:";
