@@ -15,7 +15,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    # Which jobs a pull request needs, from the files it changes. The map from files to jobs is in
+    # ci_jobs.py. Each job below runs unless `skip` names it, so with no answer every job runs.
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.map.outputs.skip }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2 # A pull request's merge commit and its parents: the diff needs both sides.
+      - run: python3 -m unittest discover -s .github/scripts
+      - id: map
+        run: python3 .github/scripts/ci_jobs.py changes
+
   format:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'format') }}
     name: Format
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -33,7 +51,8 @@ jobs:
           $ruff format --check --diff .
 
   web:
-    # Not a required check: the live display (#91) is outside the engine's merge gate.
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'web') }}
     name: Web display
     runs-on: ubuntu-24.04
     # 15 minutes: the Chromium install (system libraries, uncached browser) and the smoke test
@@ -60,8 +79,10 @@ jobs:
         run: npm run e2e:demo
 
   web-e2e:
-    # Not a required check, like Web display. Measures the display against the real engine and
-    # reports the numbers; it asserts sanity bounds only, never performance targets.
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'web-e2e') }}
+    # Measures the display against the real engine and reports the numbers; it asserts sanity bounds
+    # only, never performance targets.
     name: Web display e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -115,6 +136,8 @@ jobs:
           if-no-files-found: ignore
 
   build-test:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'build-test') }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     timeout-minutes: 20
@@ -122,23 +145,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # pytest: also run the Python suite against the engine the job built. coverage: also gate
-          # the line coverage of the ctest run (the coverage preset pins clang++-18). ASan leaves out
-          # the latency tests: their numbers mean nothing there, and the release jobs run them.
+          # coverage: also gate the line coverage of the ctest run (the coverage preset pins
+          # clang++-18).
           - { name: GCC debug, preset: debug, cxx: g++-14 }
-          - { name: GCC release, preset: release, cxx: g++-14, pytest: true }
-          - { name: ASan + UBSan, preset: asan, cxx: clang++-18, pytest: true, pytest_args: "-m 'not latency'" }
           - { name: TSan, preset: tsan, cxx: clang++-18 }
           - { name: Coverage (gate), preset: coverage, cxx: clang++-18, coverage: true }
-          # Native arm64 (runner defaults to ubuntu-24.04). Not required checks: the main ruleset
-          # requires the entries above by name.
-          - { name: GCC release (arm64), preset: release, cxx: g++-14, pytest: true, runner: ubuntu-24.04-arm }
+          # Native arm64 (runner defaults to ubuntu-24.04).
           - { name: TSan (arm64), preset: tsan, cxx: clang++-18, runner: ubuntu-24.04-arm }
-    env:
+    env: &build-env
       # GCC jobs set the C compiler too: vcpkg reuses a cached package only when both match (#135).
       CC: ${{ matrix.cxx == 'g++-14' && 'gcc-14' || '' }}
       CXX: ${{ matrix.cxx }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-vcpkg
       # The runner's high ASLR entropy breaks TSan ("unexpected memory mapping").
@@ -191,10 +209,31 @@ jobs:
           name: llvm-cov-report
           path: build/coverage/coverage-report.txt
 
+  engine-pytest:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'engine-pytest') }}
+    # The build-test entries that also run the Python suite against the engine they built. A job of
+    # their own, so that a change to the client runs these alone: `if` cannot see the matrix.
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ASan leaves out the latency tests: their numbers mean nothing there, and the release
+          # jobs run them.
+          - { name: GCC release, preset: release, cxx: g++-14, pytest: true }
+          - { name: ASan + UBSan, preset: asan, cxx: clang++-18, pytest: true, pytest_args: "-m 'not latency'" }
+          - { name: GCC release (arm64), preset: release, cxx: g++-14, pytest: true, runner: ubuntu-24.04-arm }
+    env: *build-env
+    steps: *build-steps
+
   clang-tidy:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'clang-tidy') }}
     # Analyses only. The other Clang jobs compile the same files with warnings as errors, and
-    # Coverage (gate) runs ctest on a clang++-18 debug build. The main ruleset requires this job by
-    # its name, so the name stays.
+    # Coverage (gate) runs ctest on a clang++-18 debug build.
     name: Clang debug + clang-tidy
     runs-on: ubuntu-24.04
     # The analysis alone takes 14 to 17 minutes, and runner speed varies widely.
@@ -211,6 +250,8 @@ jobs:
       - run: run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -quiet -p build/debug
 
   fuzz:
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'fuzz') }}
     name: Fuzz smoke (60 s)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -236,7 +277,10 @@ jobs:
           path: fuzz-artifacts/
 
   benchmark:
-    # Reported, not a merge gate: shared runners are too noisy for timing thresholds.
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'benchmark') }}
+    # Reported, not a merge gate (ci-gate accepts any result): shared runners are too noisy for
+    # timing thresholds.
     # docs/benchmarks.md records numbers from a fixed machine.
     name: Benchmarks (reported)
     runs-on: ubuntu-24.04
@@ -286,3 +330,17 @@ jobs:
         with:
           name: benchmark-results
           path: benchmark-results/
+
+  ci-gate:
+    # The one required check. It fails when a job failed or was cancelled, was skipped although the
+    # map runs it, or is missing from this `needs`. always(): GitHub counts a skipped check as passed.
+    name: ci-gate
+    if: ${{ always() }}
+    needs: [changes, format, web, web-e2e, build-test, engine-pytest, clang-tidy, fuzz, benchmark]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: python3 .github/scripts/ci_jobs.py gate
+        env:
+          NEEDS: ${{ toJSON(needs) }}
