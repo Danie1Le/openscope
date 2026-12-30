@@ -163,7 +163,7 @@ The overlay shows the frame rate and the end-to-end delay (p50, p95 and max), me
 
 The `fuzz` preset (always Clang) builds a libFuzzer target. It splits raw bytes into lines and feeds them to the instrument's execute-line entry point under ASan and UBSan. The low bit of a line's first byte sends it to one of two Sessions, so cross-Session paths are fuzzed too.
 
-CI runs the fuzzer for 60 seconds on every pull request. To run it longer locally:
+CI runs the fuzzer for 60 seconds on every pull request that changes the C++ code. To run it longer locally:
 
 ```sh
 cmake --preset fuzz && cmake --build --preset fuzz
@@ -194,7 +194,7 @@ The `benchmark` preset (Release) installs the vcpkg `benchmarks` feature (Google
 - `fft_benchmark`, which times our FFT against KissFFT from 4K to 1M points. KissFFT is compiled with the same compiler and flags as our code.
 - `ring_buffer_benchmark`, which times the SPSC ring buffer between two threads.
 
-CI runs every `*_benchmark` on every pull request. It reports the numbers and uploads them as JSON (the `benchmark-results` artifact), without gating on them; a crash fails the step. The same job runs `live_run` for 20 s at 4 channels x 1M points and reports its drop counts the same way. [`docs/benchmarks.md`](docs/benchmarks.md) records measured results.
+CI runs every `*_benchmark` on every pull request that changes the C++ code. It reports the numbers and uploads them as JSON (the `benchmark-results` artifact), without gating on them; a crash fails the step. The same job runs `live_run` for 20 s at 4 channels x 1M points and reports its drop counts the same way. [`docs/benchmarks.md`](docs/benchmarks.md) records measured results.
 
 ```sh
 CC=gcc-14 CXX=g++-14 cmake --preset benchmark && cmake --build --preset benchmark
@@ -205,7 +205,11 @@ build/benchmark/bench/live_run 60   # live mode at 4 channels x 1 MS/s for 60 s 
 
 ## CI
 
-Every pull request runs the format check (clang-format and ruff), GCC debug and release, clang-tidy on the Clang debug configuration, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks. Neither are the Web display job, which type-checks, lints, unit-tests and builds `web/`, and the Web display e2e job, which measures the display against the release engine.
+A pull request runs the jobs that its changed files need; a push to `main` runs all of them. The jobs are the format check (clang-format and ruff), GCC debug and release, clang-tidy on the Clang debug configuration, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run, the benchmarks, the Web display job, which type-checks, lints, unit-tests and builds `web/`, and the Web display e2e job, which measures the display against the release engine. GCC release and ASan + UBSan also run the pytest suite, and GCC release and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner).
+
+The map from files to jobs is `MAP` in [`.github/scripts/ci_jobs.py`](.github/scripts/ci_jobs.py). A file that is not in it, or any change under `.github/`, runs every job. A test or script that starts to read another area's files needs an entry there.
+
+The `ci-gate` job is the one check meant to be required on `main`. It fails when any job failed or was cancelled, or was skipped although the map runs it. The benchmarks are only reported and never block a merge.
 
 ## License
 

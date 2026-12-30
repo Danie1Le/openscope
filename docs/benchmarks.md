@@ -1,6 +1,6 @@
 # Benchmarks
 
-Measured numbers for the performance claims in the spec. CI runs the same benchmarks on every pull request and reports them without gating on them (shared runners are too noisy for thresholds), so this document holds the reference measurements.
+Measured numbers for the performance claims in the spec. CI runs the same benchmarks on every pull request that changes the C++ code and reports them without gating on them (shared runners are too noisy for thresholds), so this document holds the reference measurements.
 
 ## How to run
 
@@ -12,7 +12,7 @@ build/benchmark/bench/ring_buffer_benchmark --benchmark_repetitions=10 --benchma
 
 The `benchmark` preset is a Release build with the vcpkg `benchmarks` feature, which adds Google Benchmark. KissFFT is a reference for comparison only; OpenScope never links it outside `bench/`.
 
-CI runs every `bench/*_benchmark` target on every pull request and uploads each one's output as text and JSON in the `benchmark-results` artifact. A new benchmark is picked up by its `_benchmark` name once it is in the `benchmark` build preset.
+CI runs every `bench/*_benchmark` target on every such pull request and uploads each one's output as text and JSON in the `benchmark-results` artifact. A new benchmark is picked up by its `_benchmark` name once it is in the `benchmark` build preset.
 
 ## Every benchmark
 
@@ -26,7 +26,7 @@ All five Google Benchmarks in `bench/`, with the headline number from the machin
 | `BM_MagnitudeSpectrum` | `fft_benchmark` | everything `FFT:DATA?` computes for one capture | 162 µs (4K) to 91.7 ms (1M) |
 | `BM_SpscRingBufferThroughput` | `ring_buffer_benchmark` | items handed from one thread to another through `SpscRingBuffer`, 16 to 4096 slots | 24.5 ns (16 slots) to 10.8 ns (4096), wall time per item |
 
-`live_run` is not a Google Benchmark (it runs in real time and prints drop counts). CI runs it once per pull request, for 20 s at 4 channels x 1M points, after the Google Benchmarks and reports its table the same way; its section is below.
+`live_run` is not a Google Benchmark (it runs in real time and prints drop counts). The same CI job runs it once, for 20 s at 4 channels x 1M points, after the Google Benchmarks and reports its table the same way; its section is below.
 
 ## FFT against KissFFT
 
@@ -78,7 +78,7 @@ The whole `FFT:DATA?` spectrum on a 1M-sample capture took 92 ms (median of 10 r
 
 ## SCPI latency (NFR-4)
 
-`python/tests/integration/test_latency.py` starts the engine and times SCPI commands over a raw TCP socket on loopback, each from just before it is sent to when its reply has arrived. NFR-4 asks for a setter p95 under 5 ms and a measurement query on a 1M-sample record p95 under 20 ms. In CI the same tests run on every pull request (release engines, x64 and arm64) but assert only ceilings of 50 ms, 100 ms and 2 s, so a shared runner cannot fail them; the numbers here are from the machine below.
+`python/tests/integration/test_latency.py` starts the engine and times SCPI commands over a raw TCP socket on loopback, each from just before it is sent to when its reply has arrived. NFR-4 asks for a setter p95 under 5 ms and a measurement query on a 1M-sample record p95 under 20 ms. In CI the same tests run on every pull request that changes the C++ code or the Python client (release engines, x64 and arm64) but assert only ceilings of 50 ms, 100 ms and 2 s, so a shared runner cannot fail them; the numbers here are from the machine below.
 
 ```sh
 cd python && OPENSCOPE_ENGINE_PATH=../build/release/src/openscope-engine pytest -m latency -s
@@ -232,7 +232,7 @@ Every one of the 40 results (10 measurements on 4 channels) has the same status 
 
 ## Live web display ([#91](https://github.com/Danie1Le/openscope/issues/91))
 
-`web/e2e/live.spec.ts` runs the built web display in headless Chromium against the release engine, both on the same machine, and reads the numbers the page itself measures (`window.__openscopeMetrics`). The **Web display e2e** CI job runs it on every pull request and prints the results to its step summary and its log. As with the other benchmarks, the numbers are reported, not gated. The test fails only on sanity bounds:
+`web/e2e/live.spec.ts` runs the built web display in headless Chromium against the release engine, both on the same machine, and reads the numbers the page itself measures (`window.__openscopeMetrics`). The **Web display e2e** CI job runs it on every pull request that changes the C++ code or `web/` and prints the results to its step summary and its log. As with the other benchmarks, the numbers are reported, not gated. The test fails only on sanity bounds:
 
 - no frames drawn, or a frame rate of 0;
 - a delay that is not finite or below 0, or a clock offset that is not finite;
