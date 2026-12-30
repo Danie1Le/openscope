@@ -84,6 +84,17 @@ test("runs the Simulated engine in the page, with no network connection", async 
   await expectLive(page, false, "Catch a glitch freezes its capture");
   await expectBannerShown(page);
 
+  // With CH2 off, the button turns it on: its switch and its trace both show it (#130).
+  const ch2 = page.getByLabel("CH2", { exact: true });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await ch2.click();
+  await expect(ch2).not.toBeChecked();
+  await expect.poll(async () => (await tracePixels(page))[1]).toBe(0);
+  await page.getByRole("button", { name: "Catch a glitch" }).click();
+  await expect(ch2).toBeChecked();
+  await expect.poll(async () => (await tracePixels(page))[1]).toBeGreaterThan(20);
+  await expectLive(page, false, "frozen with CH2 on");
+
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expectLive(page, true, "Run goes live again");
   await expectBannerShown(page);

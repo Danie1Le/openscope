@@ -1,8 +1,9 @@
 /**
  * The live display against the real engine (#91): it connects over WebSocket, draws frames of
  * every channel, and reports the frame rate and end-to-end delay it measured, which this test
- * writes to a JSON file for the CI job summary and docs/benchmarks.md. Then "Catch a glitch" must
- * freeze a capture that holds its spike (#103).
+ * writes to a JSON file for the CI job summary and docs/benchmarks.md. Then "Catch a glitch",
+ * pressed on an engine at its *RST settings, must turn CH2 on and freeze a capture that holds its
+ * spike (#103, #130).
  */
 import { writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
@@ -15,6 +16,7 @@ import {
   CHANNEL_SWITCHES,
   frozenGlitchAt,
   GLITCH_QUERY,
+  glitchSamples,
   keepMeasuring,
   periodCounts,
   replyOrError,
@@ -162,7 +164,11 @@ test("draws live frames of every channel and measures frame rate and delay", asy
   // Single's capture holds the whole spike on CH2, and stays the latest capture once Stopped.
   // Each press is its own catch: the glitch must land 2 to 10 ms into the Single, which a busy
   // runner can miss, so a press that finds no spike in its short wait is followed by another.
-  const glitch = async () => glitchAt((await query(tcpPort, GLITCH_QUERY)).split(",").map(Number));
+  const glitch = async () => glitchAt(glitchSamples(await query(tcpPort, GLITCH_QUERY)));
+  // As on a freshly started engine, CH2 is off, and the page shows it: the button turns it on.
+  const ch2 = page.getByLabel("CH2", { exact: true });
+  expect(await query(tcpPort, "*RST;:CHAN2:DISP?")).toBe("0");
+  await expect(ch2).not.toBeChecked();
   let presses = 0;
   let caughtAt: number | null = null;
   while (caughtAt === null && presses < MAX_PRESSES) {
@@ -180,6 +186,7 @@ test("draws live frames of every channel and measures frame rate and delay", asy
     caughtAt,
     `a capture holding the glitch on CH2 within ${String(MAX_PRESSES)} presses`,
   ).not.toBeNull();
+  await expect(ch2).toBeChecked();
   await page.waitForTimeout(FROZEN_FOR_MS);
   frozenGlitchAt(caughtAt, await glitch());
 });

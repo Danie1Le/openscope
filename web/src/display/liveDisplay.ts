@@ -210,9 +210,15 @@ export class LiveDisplay {
   }
 
   /**
-   * "Catch a glitch": arms a Single, then injects GLITCH on a line of its own GLITCH_DELAY_MS
-   * after the Single was sent, so the Single's frozen capture shows the spike. Sent on one line
-   * with the Single, the glitch would come before the capture starts (ADR 0005).
+   * "Catch a glitch": turns GLITCH's channel on and arms a Single, then injects GLITCH on a line
+   * of its own GLITCH_DELAY_MS after the Single was sent, so the Single's frozen capture shows the
+   * spike. Sent on one line with the Single, the glitch would come before the capture starts
+   * (ADR 0005).
+   *
+   * The channel goes on in the Single's own line, before it: a capture keeps only the channels on
+   * when it starts, and in one line the wait below still counts from the Single's send. It is sent
+   * even when `state` says the channel is on: another Session may have turned it off since the
+   * last frame (#130).
    *
    * What places the glitch is the time between the two lines reaching the engine, so the wait
    * counts from the Single's send: its answer comes a varying time later (~4 ms a line on the
@@ -239,7 +245,7 @@ export class LiveDisplay {
     const generation = this.#generation;
     await this.#frameLine.catch(() => undefined); // The socket is idle: the Single goes out now.
     const waited = delay(GLITCH_DELAY_MS);
-    await this.single();
+    await this.command(`${channelLine(GLITCH.channel, true)};:SING`);
     await waited;
     // Never into another connection's engine, which armed no Single.
     if (generation !== this.#generation) return;
@@ -249,7 +255,7 @@ export class LiveDisplay {
 
   /** Enables or disables `channel`; the next frames report and read it. */
   setChannel(channel: ChannelNumber, on: boolean): Promise<void> {
-    return this.command(`CHAN${String(channel)}:DISP ${on ? "ON" : "OFF"}`);
+    return this.command(channelLine(channel, on));
   }
 
   /** Runs `line`, showing an error it queued. Lost connections end the display elsewhere. */
@@ -335,6 +341,11 @@ export class LiveDisplay {
     this.#state = { ...this.#state, ...change };
     this.onChange?.(this.#state);
   }
+}
+
+/** The line that enables or disables `channel`. */
+function channelLine(channel: ChannelNumber, on: boolean): string {
+  return `CHAN${String(channel)}:DISP ${on ? "ON" : "OFF"}`;
 }
 
 /** Resolves after `ms` milliseconds. */
