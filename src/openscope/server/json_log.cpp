@@ -15,7 +15,9 @@ void JsonLog::write(std::string_view event, const nlohmann::ordered_json& fields
       std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::system_clock::now());
   nlohmann::ordered_json line = {{"time", std::format("{:%FT%TZ}", now)}, {"event", event}};
   line.update(fields);
-  *out_ << line.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace) << '\n';
+  *out_ << line.dump(-1, ' ', /*ensure_ascii=*/true,
+                     nlohmann::ordered_json::error_handler_t::replace)
+        << '\n';
   out_->flush();
 }
 

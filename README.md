@@ -88,7 +88,7 @@ build/release/src/openscope-engine --ws-port 5026   # also WebSocket on 127.0.0.
 | `--seed <n>` | `0` | Seed of the generators' noise. The same seed and the same commands give the same signals. |
 | `-h`, `--help` | | Print the options and exit. |
 
-Logs go to standard error, one JSON object per line. Each line has `time` and `event`, and the events are `listening`, `connect`, `refuse`, `disconnect`, `live`, `error` and `stopping`. There is one `listening` event per server, and its `transport` field says which: `tcp` or `websocket`.
+Logs go to standard error, one JSON object per line, in ASCII: any other character is written as a `\uXXXX` escape. Each line has `time` and `event`, and the events are `listening`, `connect`, `refuse`, `disconnect`, `live`, `error` and `stopping`. There is one `listening` event per server, and its `transport` field says which: `tcp` or `websocket`.
 
 `live` reports what live mode has lost so far. The engine logs it once after each second in which any of these counts changed:
 
