@@ -16,6 +16,8 @@ constexpr bool is_lower(char c) { return c >= 'a' && c <= 'z'; }
 constexpr bool is_letter(char c) { return is_upper(c) || is_lower(c); }
 /// `0` to `9`.
 constexpr bool is_digit(char c) { return c >= '0' && c <= '9'; }
+/// The parser's white space: any byte from 0x00 to 0x20.
+constexpr bool is_space(char c) { return static_cast<unsigned char>(c) <= 0x20; }
 
 /// Upper-cases ASCII letters only; every other byte passes through unchanged. Headers, keywords
 /// and suffixes are compared upper-cased.

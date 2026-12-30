@@ -39,9 +39,9 @@ namespace {
 
 using ascii::is_digit;
 using ascii::is_letter;
+using ascii::is_space;
 using ascii::to_upper;
 
-bool is_space(char c) { return static_cast<unsigned char>(c) <= 0x20; }
 bool is_mnemonic_char(char c) { return is_letter(c) || is_digit(c) || c == '_'; }
 
 /// A read position in one line.
