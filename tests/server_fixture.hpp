@@ -328,7 +328,7 @@ std::vector<std::unique_ptr<C>> all_admitted(std::uint16_t port) {
 }
 
 /// ScpiServer::kMaxClients raw connections, oldest first, that have each sent `bytes`. They hold
-/// every slot, but none has run a line when `bytes` does not complete one.
+/// every slot.
 inline std::vector<std::unique_ptr<Client>> all_connected(std::uint16_t port,
                                                           std::string_view bytes = "") {
   std::vector<std::unique_ptr<Client>> clients;
@@ -350,5 +350,15 @@ inline std::vector<std::string> peers_of(const std::vector<nlohmann::json>& even
 
 /// Matches the reply to `*IDN?`, which shows that a line ran and the connection works.
 inline auto idn_reply() { return testing::Optional(testing::StartsWith("OpenScope,")); }
+
+/// `all_connected`, once each has also answered `*IDN?`, so every line in `bytes` has run.
+inline std::vector<std::unique_ptr<Client>> all_answering(std::uint16_t port,
+                                                          std::string_view bytes) {
+  std::vector<std::unique_ptr<Client>> clients = all_connected(port, bytes);
+  for (const std::unique_ptr<Client>& client : clients) {
+    EXPECT_THAT(client->query("*IDN?"), idn_reply());
+  }
+  return clients;
+}
 
 }  // namespace openscope::test

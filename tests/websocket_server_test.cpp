@@ -564,6 +564,21 @@ TEST_F(WebSocketServerTest, UpgradedConnectionsThatHaveRunNoLineDoNotKeepANewCli
   EXPECT_EQ(server->first_logged("disconnect")["reason"], "made room for a new client");
 }
 
+// Also the TCP server's rule: the first line decides, and this one is not text.
+TEST_F(WebSocketServerTest, ATextLineAfterAFirstLineThatIsNotTextDoesNotKeepTheSlot) {
+  std::vector<std::unique_ptr<WebSocketClient>> clients;
+  while (clients.size() < ScpiServer::kMaxClients) {
+    clients.push_back(std::make_unique<WebSocketClient>(port()));
+    clients.back()->send("\x01");
+    ASSERT_THAT(clients.back()->query("*IDN?"), idn_reply());
+  }
+
+  WebSocketClient ninth(port());
+
+  EXPECT_THAT(ninth.query("*IDN?"), idn_reply());
+  EXPECT_TRUE(clients.front()->closed_by_server());
+}
+
 TEST_F(WebSocketServerTest, ClosesAConnectionThatStaysIdle) {
   restart(websocket_options(milliseconds(100)));
   WebSocketClient client(port());

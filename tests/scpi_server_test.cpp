@@ -289,11 +289,27 @@ TEST_F(ScpiServerTest, RefusesAConnectionBeyondTheClientLimit) {
   EXPECT_THAT(test::admitted<Client>(port())->query("*IDN?"), idn_reply());
 }
 
-// What each of the connections that hold every slot has sent: nothing, or bytes that are no line.
-class SlotsWithoutALineTest : public ScpiServerTest,
-                              public testing::WithParamInterface<std::string_view> {};
+// Two binary messages a browser sent to a TCP port, as captured. The first has one `\n` in it. The
+// second has three, and the last line they end is text by chance: `$n`.
+constexpr std::string_view kBinary =
+    "\x00\x64\x00\x01\x00\x50\x21\x12\xa4\x42\x4a\x6d\x5a\x38\x35\x54\x68\x54\x5a\x2f\x4d\x78"
+    "\x00\x06\x00\x0a\x52\x55\x4e\x31\x78\x3a\x77\x34\x45\x6b\x00\x00\xc0\x57\x00\x04\x00\x00"
+    "\x03\xe7\x80\x2a\x00\x08\x82\xaa\x77\x9d\x5f\x1a\x06\x36\x00\x25\x00\x00\x00\x24\x00\x04"
+    "\x50\x00\x1e\xff\x00\x08\x00\x14\x7b\x1a\xea\x6c\x79\xaf\xfd\x74\x9f\x8d\x24\x0f\xf4\x59"
+    "\xcc\x7c\xbb\x24\x15\x24\x80\x28\x00\x04\x1f\x3f\x27\x90"sv;
+constexpr std::string_view kBinaryWithATextLine =
+    "\x00\x64\x00\x01\x00\x50\x21\x12\xa4\x42\x49\x52\x6b\x32\x78\x45\x78\x72\x51\x46\x6a\x4a"
+    "\x00\x06\x00\x0a\x52\x55\x4e\x31\x78\x3a\x75\x78\x76\x32\x00\x00\xc0\x57\x00\x04\x00\x00"
+    "\x03\xe7\x80\x2a\x00\x08\xc1\x47\x24\x64\xcb\xc5\x82\xfb\x00\x25\x00\x00\x00\x24\x00\x04"
+    "\x50\x00\x1e\xff\x00\x08\x00\x14\xef\xb0\x7b\x73\x20\x9a\x05\x9e\x48\x85\x6c\x7f\x54\x3a"
+    "\x1f\xe9\x55\xaa\xbc\x0b\x80\x28\x00\x04\x0a\x24\x6e\x0a"sv;
 
-TEST_P(SlotsWithoutALineTest, DoNotKeepANewClientOut) {
+// What each of the connections that hold every slot has sent: nothing, bytes that are no line,
+// empty lines, or a first line that is not text.
+class SlotsNotInUseTest : public ScpiServerTest,
+                          public testing::WithParamInterface<std::string_view> {};
+
+TEST_P(SlotsNotInUseTest, DoNotKeepANewClientOut) {
   const std::vector<std::unique_ptr<Client>> silent = test::all_connected(port(), GetParam());
 
   Client client(port());
@@ -301,8 +317,36 @@ TEST_P(SlotsWithoutALineTest, DoNotKeepANewClientOut) {
   EXPECT_THAT(client.query("*IDN?"), idn_reply());
 }
 
-INSTANTIATE_TEST_SUITE_P(Sent, SlotsWithoutALineTest,
-                         testing::Values(""sv, "*IDN?"sv, "\x00\xff\x80*IDN?"sv));
+INSTANTIATE_TEST_SUITE_P(Sent, SlotsNotInUseTest,
+                         testing::Values(""sv, "*IDN?"sv, "\x00\xff\x80*IDN?"sv, "\n\r\n"sv,
+                                         kBinary, kBinaryWithATextLine));
+
+TEST_F(ScpiServerTest, ATextLineAfterAFirstLineThatIsNotTextDoesNotKeepTheSlot) {
+  const std::vector<std::unique_ptr<Client>> clients =
+      test::all_answering(port(), kBinaryWithATextLine);
+
+  Client ninth(port());
+
+  EXPECT_THAT(ninth.query("*IDN?"), idn_reply());
+  EXPECT_TRUE(clients.front()->closed_by_server());
+}
+
+// What each client sends before `*IDN?`: a first line of text with a SCPI error, empty lines, or a
+// first line of text and then one that is not.
+class SlotsInUseTest : public ScpiServerTest,
+                       public testing::WithParamInterface<std::string_view> {};
+
+TEST_P(SlotsInUseTest, AreKeptWhenANewClientConnects) {
+  const std::vector<std::unique_ptr<Client>> clients = test::all_answering(port(), GetParam());
+
+  Client ninth(port());
+
+  EXPECT_TRUE(ninth.closed_by_server());
+  EXPECT_THAT(clients.front()->query("*IDN?"), idn_reply());
+}
+
+INSTANTIATE_TEST_SUITE_P(Sent, SlotsInUseTest,
+                         testing::Values("NO:SUCH:COMMAND\n"sv, "\n\r\n"sv, "*CLS\n\x01\n"sv));
 
 TEST_F(ScpiServerTest, MakesRoomByClosingTheOldestConnectionThatHasRunNoLine) {
   const std::vector<std::unique_ptr<Client>> silent = test::all_connected(port());
