@@ -702,6 +702,21 @@ describe("LiveDisplay.catchGlitch", () => {
     expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(5);
   });
 
+  it("sends the Single on a timer started once the frame line on the wire has its answer, not at the press", async () => {
+    const live = await connected();
+    engine.replyMs = 10;
+    await vi.advanceTimersByTimeAsync(REPLY_MS + 5); // A frame line is half-way to its answer.
+    const frameSentAt = engine.arrivedAt.get(engine.lines.at(-1) ?? "") ?? NaN;
+    const { setTimeout } = globalThis;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((run: () => void, ms = 0) =>
+      setTimeout(run, Math.max(ms, 4)),
+    );
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(60);
+    await catching;
+    expect((engine.arrivedAt.get(SINGLE_LINE) ?? NaN) - frameSentAt).toBe(10 + 4);
+  });
+
   it("sends a plain Single when CH2 is on, which keeps the measurement statistics, with the same 5 ms to the glitch", async () => {
     const live = await connected();
     engine.enabled = [true, true, false, false];
@@ -821,7 +836,7 @@ describe("LiveDisplay.catchGlitch", () => {
     await vi.advanceTimersByTimeAsync(REPLY_MS);
     await connecting;
     const first = live.catchGlitch();
-    await vi.advanceTimersByTimeAsync(2 * REPLY_MS); // Its Single has its answer.
+    await vi.advanceTimersByTimeAsync(3 * REPLY_MS); // Its Single has its answer.
     const reconnecting = live.connect(URL);
     expect(live.state.catching).toBe(false);
     await vi.advanceTimersByTimeAsync(REPLY_MS);
@@ -833,7 +848,7 @@ describe("LiveDisplay.catchGlitch", () => {
     void second.then(() => {
       secondEnded = true;
     });
-    await vi.advanceTimersByTimeAsync(3); // The first catch's wait is over, the second's is not.
+    await vi.advanceTimersByTimeAsync(4); // The first catch's wait is over, the second's is not.
     await first;
     expect(secondEnded).toBe(false);
     expect(live.state.catching).toBe(true);
@@ -850,7 +865,7 @@ describe("LiveDisplay.catchGlitch", () => {
     await connecting;
     const first = engine;
     const catching = live.catchGlitch();
-    await vi.advanceTimersByTimeAsync(2 * REPLY_MS); // The Single has its answer.
+    await vi.advanceTimersByTimeAsync(3 * REPLY_MS); // The Single has its answer.
     expect(commands(first)).toEqual([SINGLE_LINE]);
     const reconnecting = live.connect(URL);
     await vi.advanceTimersByTimeAsync(REPLY_MS);

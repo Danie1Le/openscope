@@ -256,9 +256,11 @@ export class LiveDisplay {
    * goes out from the Single until the glitch line has: either line would queue behind it, and
    * on the Simulated engine that pushed the glitch past the capture (#103).
    *
-   * The Single waits for a timer of its own first. After a press Chromium holds timers and replies
-   * back until it has drawn the next screen frame, up to 16 ms later, but not a line sent from the
+   * The Single waits for a timer of its own. After a press Chromium holds timers and replies back
+   * until it has drawn the next screen frame, up to 16 ms later, but not a line sent from the
    * press: that Single reached the engine at once, and its glitch came after the capture (#153).
+   * The timer starts after the frame line's answer: started at the press, it let some glitches
+   * reach the Simulated engine only 1 to 2 ms after the Single, before the capture starts.
    */
   catchGlitch(): Promise<void> {
     // One catch at a time: a second click joins the one in progress rather than sending a second
@@ -277,8 +279,8 @@ export class LiveDisplay {
 
   async #catchGlitch(): Promise<void> {
     const generation = this.#generation;
-    await delay(0); // Fires once the browser has drawn the press, so the wait below is on time.
-    await this.#frameLine.catch(() => undefined); // The socket is idle: the Single goes out now.
+    await this.#frameLine.catch(() => undefined); // The socket is idle from here on.
+    await delay(0); // Fires once the browser has drawn the press: the Single goes out now.
     const { channel, volts, samples } = GLITCH;
     // Read here, not on the press: the frame line just answered has reported the channel states.
     const on = this.#state.enabled[channel - 1];
