@@ -324,14 +324,15 @@ TEST_F(CommandTreeTest, WhitespaceMaySurroundParametersAndSeparators) {
   }
 }
 
-// IEEE 488.2 7.4.1.2: white space is any byte from 0x00 to 0x20 except newline.
+// IEEE 488.2 7.4.1.2: white space is any byte from 0x00 to 0x20 except newline. So a stray CR, as
+// from a script that ends lines with "\r\r\n", is no syntax error.
 TEST_F(CommandTreeTest, EveryIeee4882WhiteSpaceByteSeparatesTokens) {
   for (const char byte : {'\0', '\x01', '\t', '\v', '\f', '\r', '\x1F', ' '}) {
-    std::string line = "_TEST:PAIR_1_,_2_;_*TST?_";
+    std::string line = "_*TST?_;_TEST:PAIR_1_,_2_;_*TST?_";
     std::ranges::replace(line, '_', byte);
     calls.clear();
-    EXPECT_EQ(send(line), "0") << static_cast<int>(byte);
-    EXPECT_EQ(calls.size(), 2U) << static_cast<int>(byte);
+    EXPECT_EQ(send(line), "0;0") << static_cast<int>(byte);
+    EXPECT_EQ(calls.size(), 3U) << static_cast<int>(byte);
     EXPECT_EQ(next_error_code(), 0) << static_cast<int>(byte);
   }
   EXPECT_EQ(value_of<double>("SOUR:FREQ 1\rKHZ"), 1e3);

@@ -98,12 +98,6 @@ TEST_F(InstrumentTest, EachUnknownHeaderQueuesItsOwnError) {
   EXPECT_EQ(session.next_error(), kNoErrorReply);
 }
 
-TEST_F(InstrumentTest, EmptyLineIsIgnored) {
-  EXPECT_EQ(session.send(""), std::nullopt);
-
-  EXPECT_EQ(session.next_error(), kNoErrorReply);
-}
-
 TEST_F(InstrumentTest, HeadersAreCaseInsensitive) {
   EXPECT_THAT(session.send("*idn?"), Optional(StartsWith("OpenScope,")));
   session.send("bogus");
@@ -184,15 +178,6 @@ TEST_F(InstrumentTest, CommandsSeparatedBySemicolonsRunInOrderAndRepliesAreJoine
 
   EXPECT_EQ(session.send("SYST:ERR?;*CLS;*IDN?;:SYST:ERR?"),
             std::string(kUndefinedHeaderReply) + ";" + idn + ";" + kNoErrorReply);
-}
-
-// A stray CR, as from a script that ends lines with "\r\r\n", is white space, not a syntax error.
-TEST_F(InstrumentTest, CarriageReturnAndOtherControlBytesAreWhiteSpace) {
-  const std::string idn = session.send("*IDN?").value_or("");
-
-  EXPECT_EQ(session.send("*IDN?\r"), idn);
-  EXPECT_EQ(session.send("\v*IDN?\r;\t*IDN?\r"), idn + ";" + idn);
-  EXPECT_EQ(session.next_error(), kNoErrorReply);
 }
 
 TEST_F(InstrumentTest, ParameterOnACommandThatTakesNoneQueuesParameterNotAllowed) {

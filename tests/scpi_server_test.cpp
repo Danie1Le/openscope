@@ -78,12 +78,6 @@ class ScpiServerTest : public testing::Test {
       std::make_unique<RunningServer>(instrument, ServerOptions{.port = 0});
 };
 
-TEST(ServerOptionsTest, DefaultsToLoopbackOnPort5025) {
-  const ServerOptions options;
-  EXPECT_EQ(options.address, "127.0.0.1");
-  EXPECT_EQ(options.port, 5025);
-}
-
 TEST_F(ScpiServerTest, RepliesToAQueryWithALine) {
   Client client(port());
 

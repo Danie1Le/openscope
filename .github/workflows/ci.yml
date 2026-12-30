@@ -123,10 +123,11 @@ jobs:
       matrix:
         include:
           # pytest: also run the Python suite against the engine the job built. coverage: also gate
-          # the line coverage of the ctest run (the coverage preset pins clang++-18).
+          # the line coverage of the ctest run (the coverage preset pins clang++-18). ASan leaves out
+          # the latency tests: their numbers mean nothing there, and the release jobs run them.
           - { name: GCC debug, preset: debug, cxx: g++-14 }
           - { name: GCC release, preset: release, cxx: g++-14, pytest: true }
-          - { name: ASan + UBSan, preset: asan, cxx: clang++-18, pytest: true }
+          - { name: ASan + UBSan, preset: asan, cxx: clang++-18, pytest: true, pytest_args: "-m 'not latency'" }
           - { name: TSan, preset: tsan, cxx: clang++-18 }
           - { name: Coverage (gate), preset: coverage, cxx: clang++-18, coverage: true }
           # Native arm64 (runner defaults to ubuntu-24.04). Not required checks: the main ruleset
@@ -160,7 +161,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements-dev.txt -e .
           status=0
-          "$RUNNER_TEMP/venv/bin/pytest" -ra --junitxml=pytest-${{ matrix.preset }}.xml \
+          "$RUNNER_TEMP/venv/bin/pytest" -ra ${{ matrix.pytest_args }} --junitxml=pytest-${{ matrix.preset }}.xml \
             | tee pytest.txt || status=$?
           { echo "### pytest (${{ matrix.preset }})"; echo '```'
             sed -n '/short test summary info/,$p' pytest.txt | grep . || tail -n 1 pytest.txt
