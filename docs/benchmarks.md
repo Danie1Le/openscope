@@ -78,7 +78,7 @@ The whole `FFT:DATA?` spectrum on a 1M-sample capture took 92 ms (median of 10 r
 
 ## SCPI latency (NFR-4)
 
-`python/tests/integration/test_latency.py` starts the engine and times SCPI commands over a raw TCP socket on loopback, each from just before it is sent to when its reply has arrived. NFR-4 asks for a setter p95 under 5 ms and a measurement query on a 1M-sample record p95 under 20 ms. In CI the same tests run on every pull request (release and ASan engines) but assert only ceilings of 50 ms, 100 ms and 2 s, so a shared runner cannot fail them; the numbers here are from the machine below.
+`python/tests/integration/test_latency.py` starts the engine and times SCPI commands over a raw TCP socket on loopback, each from just before it is sent to when its reply has arrived. NFR-4 asks for a setter p95 under 5 ms and a measurement query on a 1M-sample record p95 under 20 ms. In CI the same tests run on every pull request (release engines, x64 and arm64) but assert only ceilings of 50 ms, 100 ms and 2 s, so a shared runner cannot fail them; the numbers here are from the machine below.
 
 ```sh
 cd python && OPENSCOPE_ENGINE_PATH=../build/release/src/openscope-engine pytest -m latency -s
