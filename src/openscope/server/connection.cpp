@@ -1,5 +1,6 @@
 #include "openscope/server/connection.hpp"
 
+#include <algorithm>
 #include <boost/asio/any_io_executor.hpp>
 #include <memory>
 #include <nlohmann/json.hpp>  // IWYU pragma: keep (the definition of ordered_json)
@@ -9,6 +10,7 @@
 #include <string_view>
 #include <utility>
 
+#include "openscope/scpi/ascii.hpp"
 #include "openscope/server/json_log.hpp"
 #include "openscope/server/session_link.hpp"
 
@@ -39,7 +41,9 @@ void Connection::arm_idle_timer(std::string reason) {
 }
 
 void Connection::run_line(std::string line) {
-  has_run_line_ = true;
+  if (!first_line_is_text_ && !line.empty()) {
+    first_line_is_text_ = std::ranges::all_of(line, scpi::ascii::is_text);
+  }
   // A Session waiting for a reply is not idle, however long it waits.
   idle_timer_.pause();
   // The handler keeps the connection alive while the line runs, even with no I/O pending (a full

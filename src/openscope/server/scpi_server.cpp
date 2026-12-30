@@ -120,10 +120,10 @@ void ScpiServer::accept() {
   });
 }
 
-std::shared_ptr<Connection> ScpiServer::oldest_without_a_line() const {
+std::shared_ptr<Connection> ScpiServer::oldest_not_in_use() const {
   for (const std::weak_ptr<Connection>& connection : connections_) {
     std::shared_ptr<Connection> open = connection.lock();
-    if (open != nullptr && !open->has_run_line()) {
+    if (open != nullptr && !open->in_use()) {
       return open;
     }
   }
@@ -142,7 +142,7 @@ void ScpiServer::admit(tcp::socket socket) {
   }
   std::string peer = describe(endpoint);
   if (connections_.size() >= kMaxClients) {
-    const std::shared_ptr<Connection> unused = oldest_without_a_line();
+    const std::shared_ptr<Connection> unused = oldest_not_in_use();
     if (unused == nullptr) {
       std::ignore = socket.close(error);
       // Logged once the socket is closed, as `disconnect` is (#72): the client may act on the

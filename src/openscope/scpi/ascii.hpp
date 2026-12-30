@@ -18,6 +18,8 @@ constexpr bool is_letter(char c) { return is_upper(c) || is_lower(c); }
 constexpr bool is_digit(char c) { return c >= '0' && c <= '9'; }
 /// The parser's white space: any byte from 0x00 to 0x20.
 constexpr bool is_space(char c) { return static_cast<unsigned char>(c) <= 0x20; }
+/// Ordinary text: printable ASCII, a space or a tab.
+constexpr bool is_text(char c) { return c == '\t' || (c >= ' ' && c <= '~'); }
 
 /// Upper-cases ASCII letters only; every other byte passes through unchanged. Headers, keywords
 /// and suffixes are compared upper-cased.
