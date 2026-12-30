@@ -79,4 +79,9 @@ void Connection::close_and_log(std::string_view reason, const nlohmann::ordered_
   }
 }
 
+void Connection::refuse(std::string_view reason) {
+  close(reason);
+  log_refusal(*context_.log, peer_, reason);
+}
+
 }  // namespace openscope

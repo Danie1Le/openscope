@@ -17,7 +17,8 @@ namespace openscope {
 /// so the Instrument rejects it with -363. Lines run one at a time: the next is taken from the
 /// received bytes only once the one before has replied and the reply is written, so a client that
 /// sends faster than it reads is slowed by TCP instead of filling memory. A reply goes back as one
-/// line ending in `\n`.
+/// line ending in `\n`. A line of HTTP or TLS closes the connection: what follows it is not SCPI,
+/// and may be lines a web page chose (#129).
 ///
 /// Every member runs on the I/O thread, the socket's executor.
 class TcpConnection final : public Connection {
@@ -48,7 +49,7 @@ class TcpConnection final : public Connection {
   /// client); peeking for the close without reading would need a platform-specific poll.
   void read();
   /// Unless a line is running, moves received bytes into the line being assembled and runs it
-  /// once its `\n` has arrived. Then reads more.
+  /// once its `\n` has arrived, or refuses the client if it is HTTP or TLS. Then reads more.
   void run_next_line();
   /// Writes the reply with its `\n`, if there is one, then runs the next line.
   void handle_reply(std::optional<std::string> text) override;

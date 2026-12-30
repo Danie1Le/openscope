@@ -28,8 +28,8 @@ inline constexpr std::size_t kKeptLineLength = Instrument::kMaxLineLength + 2;
 /// that sends faster than it reads is slowed by TCP instead of filling memory.
 inline constexpr std::size_t kReadAheadBytes = 4096;
 
-/// Writes a `refuse` event: a client turned away before it had a Session, with its `peer`, the
-/// `reason` and then `fields`.
+/// Writes a `refuse` event: a client turned away, before it had a Session or because it does not
+/// speak SCPI, with its `peer`, the `reason` and then `fields`.
 void log_refusal(JsonLog& log, std::string_view peer, std::string_view reason,
                  const nlohmann::ordered_json& fields = nlohmann::ordered_json::object());
 
@@ -88,6 +88,10 @@ class Connection : public std::enable_shared_from_this<Connection> {
 
   /// `close`, with `fields` added to the log event after the reason.
   void close_and_log(std::string_view reason, const nlohmann::ordered_json& fields);
+
+  /// `close` for a client that has a Session but does not speak SCPI: logs `refuse` with `reason`
+  /// after the Session's `disconnect`. Call before the connection has closed.
+  void refuse(std::string_view reason);
 
   /// The transport's part of a reply: writes `text`, the reply to the line that ran, if it has one,
   /// then goes on with the next line. Called on the I/O thread with the idle timer running again;

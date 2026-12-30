@@ -1,6 +1,8 @@
-"""The server's protection limits: 4 KB lines, 64 MiB replies, 8 clients and the idle timeout
-(docs/scpi-reference.md, Connecting and Lines)."""
+"""The server's protection limits: 4 KB lines, 64 MiB replies, 8 clients, the idle timeout and no
+HTTP or TLS (docs/scpi-reference.md, Connecting and Lines)."""
 
+import contextlib
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -130,6 +132,30 @@ def test_a_ninth_client_is_refused_until_one_leaves(engine, open_client, transpo
     engine.wait_for("disconnect", reason="closed by client")
     assert open_client(engine.port).identify().manufacturer == "OpenScope"
     assert all(client.identify() for client in clients[1:])
+
+
+def test_an_http_form_submission_is_refused_and_its_body_never_runs(engine):
+    ordinary = engine.raw_session()
+    assert ordinary.query("SOUR1:FREQ 2000;FREQ?") == "2000"
+    body = "SOUR1:FREQ 4321\r\nSOUR1:FREQ?\r\n"
+    request = (
+        "POST / HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{engine.port}\r\n"
+        "Content-Type: text/plain\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        "\r\n"
+        f"{body}"
+    )
+
+    with socket.create_connection(("127.0.0.1", engine.port), timeout=PATIENCE) as browser:
+        browser.sendall(request.encode())
+        # A reset takes the place of an orderly close when part of the request was still unread.
+        with contextlib.suppress(ConnectionResetError):
+            assert browser.recv(4096) == b""
+
+    engine.wait_for("refuse", reason="HTTP or TLS")
+    assert engine.raw_session().query("SOUR1:FREQ?") == "2000"
+    assert ordinary.query("SOUR1:FREQ 3000;FREQ?") == "3000"
 
 
 @pytest.fixture

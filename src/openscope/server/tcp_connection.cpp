@@ -14,6 +14,7 @@
 #include <tuple>
 #include <utility>
 
+#include "openscope/scpi/ascii.hpp"
 #include "openscope/server/connection.hpp"
 #include "openscope/server/session_link.hpp"
 
@@ -27,6 +28,26 @@ namespace {
 
 /// What ends every reply.
 constexpr std::string_view kNewline = "\n";
+
+/// Whether `line` is HTTP or TLS, which a web page can have a browser send to this port (#129). Any
+/// of:
+///
+/// - An HTTP request line, `<method> /<path> HTTP/1.1`, a method being any characters but white
+///   space and `:`. The version is not looked at, since a long path pushes it past where a line is
+///   cut. Never valid SCPI: the first white space ends the header, and no parameter starts with
+///   `/`; a string that holds ` /` only comes after that white space.
+/// - A `Host:` header, which stands in for a request line cut inside its method. Never valid SCPI:
+///   a mnemonic must follow the `:`.
+/// - The first two bytes of a TLS handshake record. SCPI counts both as white space, so this alone
+///   can refuse a valid line, but no client has a reason to start one with them.
+bool is_http_or_tls(std::string_view line) {
+  const auto is_space = [](char c) { return static_cast<unsigned char>(c) <= ' '; };
+  const auto ends_method = [&](char c) { return is_space(c) || c == ':'; };
+  const std::string_view after_method(std::ranges::find_if(line, ends_method), line.end());
+  const bool host_header =
+      line.size() > 5 && is_space(line[5]) && scpi::ascii::to_upper(line.substr(0, 5)) == "HOST:";
+  return after_method.starts_with(" /") || host_header || line.starts_with("\x16\x03");
+}
 
 }  // namespace
 
@@ -69,6 +90,10 @@ void TcpConnection::run_next_line() {
   if (newline != std::string::npos) {
     if (line_.ends_with('\r')) {
       line_.pop_back();
+    }
+    if (is_http_or_tls(line_)) {
+      refuse("HTTP or TLS");
+      return;
     }
     stage_ = Stage::kExecuting;
     run_line(std::exchange(line_, {}));
