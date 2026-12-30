@@ -212,9 +212,6 @@ TEST_F(WebSocketServerTest, AnEmptyMessageDoesNothing) {
 // A message is one line: a `\n` inside it, in a string or block too, is one syntax error. Nothing
 // in the message runs or replies, and the connection carries on.
 TEST_F(WebSocketServerTest, NewlineAnywhereInsideAMessageIsOneSyntaxErrorAndNothingRuns) {
-  WebSocketClient client(port());
-  client.send("CHAN1:OFFS 0.1");
-
   for (const char* message : {
            "SOUR1:FREQ \"a\nb\"",
            "SOUR1:FREQ 'a\nb'",
@@ -230,7 +227,12 @@ TEST_F(WebSocketServerTest, NewlineAnywhereInsideAMessageIsOneSyntaxErrorAndNoth
            "CHAN1:OFFS 0.2\n\n",
            "\n\n",
        }) {
+    restart(websocket_options());  // Nothing one message does reaches the next.
+    WebSocketClient client(port());
+    client.send("CHAN1:OFFS 0.1");
+
     client.send(message);
+
     EXPECT_EQ(client.query("SYST:ERR?;ERR?;:CHAN1:OFFS?"),
               std::string(test::kSyntaxErrorReply) + ";" + kNoErrorReply + ";0.1")
         << message;

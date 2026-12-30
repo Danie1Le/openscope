@@ -102,7 +102,7 @@ No OpenScope command takes these IEEE 488.2 data types, but they are parsed as a
 
 - Strings in double or single quotes, with the quote doubled inside: `"text"`, `'it''s'`.
 - Non-decimal numbers: `#H1F`, `#Q17`, `#B101` (letter in either case).
-- Definite-length blocks, `#` then a digit n from 1 to 9, then n digits giving the length, then exactly that many bytes of any value except `\n`, which ends the line: `#15hello`.
+- Definite-length blocks, `#` then a digit n from 1 to 9, then n digits giving the length, then exactly that many bytes of any value but `\n`, which no line can hold: `#15hello`. A `\r` right before the final `\n` belongs to the terminator, not to the block.
 - Indefinite-length blocks, `#0` then any bytes up to the end of the line. A `;` inside one is data, so nothing after `#0` on the line runs as a command.
 
 A malformed one is a syntax error: an unclosed string, `#H` without digits, a block shorter than its length, or anything but white space, `,` or `;` straight after it.
