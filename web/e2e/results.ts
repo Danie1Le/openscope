@@ -48,8 +48,20 @@ export function keepMeasuring(
   return delayFramesBeforePeriod > 0 && elapsedMs < period.capMs;
 }
 
-/** Reads the latest capture of the channel "Catch a glitch" puts its spike on, as ASCII. */
-export const GLITCH_QUERY = `:WAV:FORM ASC;SOUR CHAN${String(GLITCH.channel)};DATA?`;
+/**
+ * Reads whether the channel "Catch a glitch" puts its spike on is enabled, then its samples in the
+ * latest capture, as ASCII. A capture without the channel stops the line there, and the state
+ * before it is still replied (docs/scpi-reference.md, Errors), so the query always answers.
+ */
+export const GLITCH_QUERY = [
+  `:CHAN${String(GLITCH.channel)}:DISP?`,
+  `:WAV:FORM ASC;SOUR CHAN${String(GLITCH.channel)};DATA?`,
+].join(";");
+
+/** The samples in the reply to GLITCH_QUERY: none when the latest capture lacks the channel. */
+export function glitchSamples(reply: string): number[] {
+  return reply.split(";")[1]?.split(",").map(Number) ?? [];
+}
 
 /**
  * Where the glitch's capture holds its spike, from two reads of it with a pause between: both
