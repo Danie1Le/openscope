@@ -1,0 +1,32 @@
+name: Temporary (#135, compiler hashes)
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  hashes:
+    name: vcpkg compiler hash with and without CC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch and bootstrap vcpkg, with no cache
+        run: |
+          commit=$(jq -r '."builtin-baseline"' vcpkg.json)
+          git init --quiet "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" fetch --quiet --depth 1 https://github.com/microsoft/vcpkg "$commit"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --quiet FETCH_HEAD
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Compare the hashes
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          sha1sum "$(readlink -f /usr/bin/cc)" "$(readlink -f /usr/bin/gcc-14)" "$(readlink -f /usr/bin/g++-14)"
+          for cc in "" gcc-14; do
+            echo "=== CC='$cc' CXX=$CXX"
+            CC=$cc vcpkg/vcpkg install vcpkg-cmake-config --debug --binarysource=clear \
+              --x-install-root="$RUNNER_TEMP/installed-$cc" > log.txt 2>&1 || { tail -n 40 log.txt; exit 1; }
+            grep -aE '#COMPILER_' log.txt | sort -u
+            grep -r triplet_abi "$RUNNER_TEMP/installed-$cc"/*/share/vcpkg-cmake-config/vcpkg_abi_info.txt
+          done
