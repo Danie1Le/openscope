@@ -7,6 +7,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { DEFAULT_ENGINE_URL } from "../src/scpi/socket";
 import { CHANNEL_COLORS } from "../src/scope/draw";
 import { CHANNELS } from "../src/scope/frame";
+import { setHidden } from "./visibility";
 
 /** Time between two reads of the screen: several frames, as a capture takes 10 ms. */
 const SETTLE_MS = 300;
@@ -78,6 +79,13 @@ test("runs the Simulated engine in the page, with no network connection", async 
   // Every channel's trace drawn: the setup turned CH2 to CH4 on.
   await expect.poll(async () => Math.min(...(await tracePixels(page)))).toBeGreaterThan(20);
   await expectLive(page, true, "Running: each frame is a new capture");
+
+  // Hidden, it reads no frame to draw (#131); shown, it is live again.
+  await setHidden(page, true);
+  await expectLive(page, false, "hidden: no new frame");
+  await expect(connection).toHaveText("connected");
+  await setHidden(page, false);
+  await expectLive(page, true, "shown again: live");
 
   // That the frozen capture holds the glitch is pinned by catchGlitch.spec.ts.
   await page.getByRole("button", { name: "Catch a glitch" }).click();

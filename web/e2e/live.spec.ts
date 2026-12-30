@@ -3,7 +3,7 @@
  * every channel, and reports the frame rate and end-to-end delay it measured, which this test
  * writes to a JSON file for the CI job summary and docs/benchmarks.md. Then "Catch a glitch",
  * pressed on an engine at its *RST settings, must turn CH2 on and freeze a capture that holds its
- * spike (#103, #130).
+ * spike (#103, #130). Last, a hidden page must stop asking for waveforms and stay connected (#131).
  */
 import { writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
@@ -22,6 +22,7 @@ import {
   replyOrError,
   SETTINGS_QUERY,
 } from "./results";
+import { setHidden } from "./visibility";
 
 /**
  * The measurement period, once the display has reconnected with every channel on: at least
@@ -40,6 +41,9 @@ const MAX_PRESSES = 3;
 /** How long one press waits for its spike, and how often it looks; the capture is final once it ends. */
 const PRESS_WAIT_MS = 1_500;
 const PRESS_POLL_MS = 250;
+
+/** How long the hidden page is watched: visible, it would ask for a frame every few ms. */
+const HIDDEN_FOR_MS = 500;
 
 test.setTimeout(PERIOD.capMs + POLL_MS + 90_000);
 
@@ -189,4 +193,30 @@ test("draws live frames of every channel and measures frame rate and delay", asy
   await expect(ch2).toBeChecked();
   await page.waitForTimeout(FROZEN_FOR_MS);
   frozenGlitchAt(caughtAt, await glitch());
+});
+
+test("asks for no waveform while the page is hidden, stays connected, and is live again after", async ({
+  page,
+}) => {
+  if (engine === undefined) throw new Error("the engine did not start");
+  let asked = 0;
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      if (payload.includes("WAV:FORM REAL")) asked += 1;
+    });
+  });
+  await page.goto(`/?engine=ws://127.0.0.1:${String(engine.wsPort)}`);
+  await expect.poll(() => asked).toBeGreaterThan(10);
+
+  await setHidden(page, true);
+  await page.waitForTimeout(HIDDEN_FOR_MS); // Lines sent just before it was hidden are reported.
+  const before = asked;
+  await page.waitForTimeout(HIDDEN_FOR_MS);
+  expect(asked).toBe(before);
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+
+  const { frames } = await metrics(page);
+  await setHidden(page, false);
+  await expect.poll(async () => (await metrics(page)).frames).toBeGreaterThan(frames);
+  await expect(page.getByTestId("connection")).toHaveText("connected");
 });
