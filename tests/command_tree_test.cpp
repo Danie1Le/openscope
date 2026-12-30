@@ -348,7 +348,8 @@ TEST_F(CommandTreeTest, StringNonDecimalAndBlockDataQueueDataTypeError) {
   }
   expect_rejected("TEST:PAIR 1,'2'", kDataTypeError.code);
   expect_rejected("TEST:PAIR '1' , 2", kDataTypeError.code);
-  expect_rejected(std::string("SOUR:FREQ #12\0\n", 15), kDataTypeError.code);  // Any bytes.
+  // Any bytes but `\n`.
+  expect_rejected(std::string("SOUR:FREQ #12\0\xFF", 15), kDataTypeError.code);
 }
 
 TEST_F(CommandTreeTest, DataTypeErrorRunsTheCommandsBeforeIt) {
@@ -408,6 +409,11 @@ TEST_F(CommandTreeTest, MalformedLinesAreSyntaxErrors) {
                            "_SOUR:FREQ 1",
                            "CHAN:DISP O N",
                            "SOUR:FREQ 1\n",
+                           "SOUR:FREQ\n1",
+                           "SOUR:FREQ 'a\nb'",
+                           "SOUR:FREQ \"a\nb\"",
+                           "SOUR:FREQ #13a\nb",
+                           "SOUR:FREQ #0a\nb",
                            "SOUR:FREQ 1KHZ2",
                            "SOUR:FREQ 1;;",
                            "SOUR:FREQ \xC3\xA9"}) {

@@ -187,13 +187,54 @@ TEST_F(WebSocketServerTest, DropsATrailingNewlineOrCarriageReturnAndNewline) {
   EXPECT_EQ(client.query("SYST:ERR?"), kNoErrorReply);
 }
 
-// A message is one line: a `\n` inside it is a syntax error, as one inside a line is.
-TEST_F(WebSocketServerTest, NewlineInsideAMessageIsASyntaxError) {
+// Only the last `\n` is a terminator: data before it is still well formed, so -104, not -102.
+TEST_F(WebSocketServerTest, ATrailingNewlineIsNoPartOfTheStringOrBlockBeforeIt) {
   WebSocketClient client(port());
 
-  client.send("*IDN?\n*IDN?");
+  for (const char* message : {"SOUR1:FREQ \"a\"\n", "SOUR1:FREQ #12ab\r\n", "SOUR1:FREQ #0ab\n"}) {
+    client.send(message);
+    EXPECT_EQ(client.query("SYST:ERR?;ERR?"),
+              std::string(test::kDataTypeErrorReply) + ";" + kNoErrorReply)
+        << message;
+  }
+}
 
-  EXPECT_EQ(client.query("SYST:ERR?"), test::kSyntaxErrorReply);
+TEST_F(WebSocketServerTest, AnEmptyMessageDoesNothing) {
+  WebSocketClient client(port());
+
+  client.send("");
+  client.send("\n");
+  client.send("\r\n");
+
+  EXPECT_EQ(client.query("SYST:ERR?"), kNoErrorReply);  // The first message back.
+}
+
+// A message is one line: a `\n` inside it, in a string or block too, is one syntax error. Nothing
+// in the message runs or replies, and the connection carries on.
+TEST_F(WebSocketServerTest, NewlineAnywhereInsideAMessageIsOneSyntaxErrorAndNothingRuns) {
+  WebSocketClient client(port());
+  client.send("CHAN1:OFFS 0.1");
+
+  for (const char* message : {
+           "SOUR1:FREQ \"a\nb\"",
+           "SOUR1:FREQ 'a\nb'",
+           "SOUR1:FREQ #13a\nb",
+           "SOUR1:FREQ #12a\n\n",  // The block's own `\n`, then the terminator.
+           "SOUR1:FREQ #0a\nb",
+           "CHAN1:OFFS 0.2;:SOUR1:FREQ \"a\nb\"",
+           "CHAN1:OFFS 0.2;:SOUR1:FREQ #13a\nb",
+           "CHAN1:OFFS 0.2\nCHAN1:OFFS 0.3",
+           "CHAN1:OFFS 0.2\r\nCHAN1:OFFS 0.3\r\n",
+           "*IDN?\n*IDN?",
+           "\nCHAN1:OFFS 0.2",
+           "CHAN1:OFFS 0.2\n\n",
+           "\n\n",
+       }) {
+    client.send(message);
+    EXPECT_EQ(client.query("SYST:ERR?;ERR?;:CHAN1:OFFS?"),
+              std::string(test::kSyntaxErrorReply) + ";" + kNoErrorReply + ";0.1")
+        << message;
+  }
 }
 
 TEST_F(WebSocketServerTest, ALineWithoutAReplySendsNothing) {
