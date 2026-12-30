@@ -249,7 +249,7 @@ TEST_F(HttpOnScpiPortTest, LinesThatOnlyResembleHttpKeepTheConnection) {
   Client client(port());
 
   for (const std::string_view line :
-       {"SOUR1:FREQ \"POST / HTTP/1.1\""sv, "RUN\t\"POST / HTTP/1.1\""sv, "RUN\t'a /b'"sv,
+       {R"(SOUR1:FREQ "POST / HTTP/1.1")"sv, "RUN\t\"POST / HTTP/1.1\""sv, "RUN\t'a /b'"sv,
         "SOUR1:FREQ 'Host: localhost'"sv, "Host: localhost"sv, "HTTP/1.1"sv, "SOUR1:FREQ /2"sv}) {
     client.send(line);
     EXPECT_THAT(client.query("\n*CLS;*IDN?"), idn_reply()) << line;
