@@ -140,7 +140,7 @@ export function App() {
       </header>
 
       <div className="screen" style={SCREEN_STYLE}>
-        <canvas ref={canvas} aria-label="Oscilloscope screen" data-testid="screen" />
+        <canvas ref={canvas} role="img" aria-label="Oscilloscope screen" data-testid="screen" />
         {metrics === null ? null : <MetricsOverlay metrics={metrics} />}
         {state.frameError === null ? null : <p className="frame-error">{state.frameError}</p>}
       </div>

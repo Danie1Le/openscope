@@ -5,7 +5,7 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 import { DEFAULT_ENGINE_URL } from "../src/scpi/socket";
-import { CHANNEL_COLORS } from "../src/scope/draw";
+import { CHANNEL_COLORS, SCREEN_BACKGROUND } from "../src/scope/draw";
 import { CHANNELS } from "../src/scope/frame";
 
 /** Time between two reads of the screen: several frames, as a capture takes 10 ms. */
@@ -145,4 +145,20 @@ test("says it is a demo and where the real results are, and fits the screen", as
   });
   await expect(banner).toBeVisible();
   await expectBannerShown(page);
+});
+
+test("names the screen as an image and has a page icon", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("img", { name: "Oscilloscope screen", exact: true })).toBeVisible();
+
+  // Without a linked icon the browser asks for /favicon.ico, a 404 on every load (#134).
+  const icon = await page.locator('link[rel="icon"]').evaluate(async (link: HTMLLinkElement) => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    return (await fetch(link.href)).text();
+  });
+  // In the display's own colours: CH1's trace on the screen.
+  expect(icon).toContain(CHANNEL_COLORS[1]);
+  expect(icon).toContain(SCREEN_BACKGROUND);
 });
