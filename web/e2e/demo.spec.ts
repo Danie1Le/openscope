@@ -119,12 +119,20 @@ test("says it is a demo and where the real results are, and fits the screen", as
     "https://github.com/Danie1Le/openscope/blob/main/docs/benchmarks.md",
   );
   await expect(banner.getByRole("button")).toHaveCount(0); // Nothing dismisses it.
-  await expect(
-    page.getByText(
-      "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
-      { exact: true },
-    ),
-  ).toBeVisible();
+  const hint = page.getByText(
+    "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
+    { exact: true },
+  );
+  await expect(hint).toBeVisible();
+  // Under the hint, where to build and run the engine the demo simulates (#140).
+  const realEngine = page.getByRole("link", { name: "Run the real engine", exact: true });
+  await expect(realEngine).toBeInViewport({ ratio: 1 }); // With no scrolling.
+  await expect(realEngine).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/openscope/blob/main/README.md#build-and-test",
+  );
+  const [hintBox, linkBox] = [await hint.boundingBox(), await realEngine.boundingBox()];
+  expect(linkBox?.y).toBeGreaterThanOrEqual((hintBox?.y ?? NaN) + (hintBox?.height ?? NaN));
 
   // Its timings are not measurements (ADR 0005). The overlay would show within 250 ms.
   await page.waitForTimeout(SETTLE_MS);

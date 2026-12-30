@@ -33,7 +33,8 @@ body {
   background: var(--panel);
 }
 
-.demo-banner a {
+.demo-banner a,
+.demo-hint a {
   color: var(--accent);
 }
 
@@ -84,7 +85,7 @@ body {
 }
 
 .scope:has(.demo-banner) {
-  --around-screen: 15rem;
+  --around-screen: 17rem;
 }
 
 /* Square divisions: App.tsx sets --divisions-aspect and --screen-background from scope/draw.ts. */
