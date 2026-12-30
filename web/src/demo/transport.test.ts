@@ -5,6 +5,7 @@ import { ScpiError } from "../scpi/errors";
 import { text } from "../scpi/reply";
 import type { ScpiSocket, WebSocketLike } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
+import { FakePage } from "../test/fakePage";
 import { glitchAt } from "../test/glitch";
 import { command, CommandTree } from "./commandTree";
 import { simulatedCommands } from "./commands";
@@ -207,16 +208,34 @@ describe("a LiveDisplay on a Simulated engine", () => {
   function simulatedDisplay() {
     const drawn: (readonly Waveform[])[] = [];
     const animationFrames: ((time: number) => void)[] = [];
+    const page = new FakePage();
     const live = new LiveDisplay({
       open: simulatedOpener(tree),
       draw: (waveforms) => drawn.push(waveforms),
       animationFrame: (callback) => animationFrames.push(callback),
       now: () => Date.now(),
+      page,
       handshakeSamples: 4,
       retryDelayMs: 1,
     });
-    return { live, drawn, animationFrames };
+    return { live, drawn, animationFrames, page };
   }
+
+  it("is live again within one capture after an hour hidden", async () => {
+    const { live, drawn, animationFrames, page } = simulatedDisplay();
+    await settled(live.connect("demo"));
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(live.state.connection).toBe("connected");
+    page.setHidden(false);
+    await vi.advanceTimersByTimeAsync(5);
+    const first = engine.latestCapture()?.firstIndex ?? NaN;
+    for (const callback of animationFrames.splice(0)) callback(Date.now());
+    expect(drawn).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(15);
+    expect(engine.latestCapture()?.firstIndex).toBeGreaterThan(first);
+    expect(live.metrics().delayMs?.max).toBeLessThan(5);
+  });
 
   it("connects through the real ScpiSocket and draws frames of four channels", async () => {
     const { live, drawn, animationFrames } = simulatedDisplay();

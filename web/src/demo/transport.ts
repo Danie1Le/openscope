@@ -5,8 +5,8 @@
  * back. Events arrive as tasks, as a browser's do, never during the call that caused them.
  *
  * Each task is a `setTimeout`. Not a microtask: the display's frame loop would never yield to the
- * page. Not a `MessageChannel` message: a hidden tab does not throttle it, so the display would
- * spin building 4 x 10 000-sample replies as fast as the CPU allows. The browser's 4 ms clamp on
+ * page. Not a `MessageChannel` message: nothing paces it, so the display would spin building
+ * 4 x 10 000-sample replies as fast as the CPU allows. The browser's 4 ms clamp on
  * nested timers is its own, not a delay added here: a frame line and its `SYST:ERR?` cost about
  * 4 ms, up to ~250 lines/s.
  *
