@@ -26,7 +26,10 @@ std::uint64_t Pacer::release(Clock::time_point now, double sample_rate, std::uin
   }
   const std::uint64_t fresh = due - released_;
   released_ = due;
-  const std::uint64_t given = std::min(fresh, most);
+#ifdef __clang_analyzer__  // Seen by clang-tidy only, so the other jobs still build.
+  const int seeded_warning = 0;
+#endif
+  std::uint64_t given = std::min(fresh, most);
   skipped_ += fresh - given;
   return given;
 }
