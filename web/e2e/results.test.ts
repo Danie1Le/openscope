@@ -4,6 +4,7 @@ import {
   allChannelsOn,
   CHANNEL_SWITCHES,
   frozenGlitchAt,
+  glitchSamples,
   keepMeasuring,
   periodCounts,
   replyOrError,
@@ -87,6 +88,17 @@ describe("keepMeasuring", () => {
 
   it("stops at the cap even if kept delays still come from before the period", () => {
     expect(keepMeasuring(100, 120_000, period)).toBe(false);
+  });
+});
+
+describe("glitchSamples", () => {
+  it("gives the samples after the channel's state", () => {
+    expect(glitchSamples("1;0.5,-1.25,2")).toEqual([0.5, -1.25, 2]);
+  });
+
+  it("gives none when the latest capture lacks the channel, which leaves only the state", () => {
+    expect(glitchSamples("0")).toEqual([]);
+    expect(glitchSamples("1")).toEqual([]);
   });
 });
 

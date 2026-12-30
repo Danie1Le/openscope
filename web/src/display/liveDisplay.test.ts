@@ -422,7 +422,9 @@ describe("LiveDisplay commands", () => {
 });
 
 describe("LiveDisplay.catchGlitch", () => {
-  /** The line itself, not built from GLITCH: it is what the engine must receive. */
+  // The lines themselves, not built from GLITCH: they are what the engine must receive.
+  /** The Single when CH2 is off, as it is on the fake engine; with CH2 on it is a plain SING. */
+  const SINGLE_LINE = "CHAN2:DISP ON;:SING";
   const GLITCH_LINE = "SOUR2:FAUL GLIT,1.5,20";
 
   /** The lines `engine` received apart from the clock and frame lines. */
@@ -432,12 +434,12 @@ describe("LiveDisplay.catchGlitch", () => {
 
   /** The lines `of` received from the first Single to the last glitch line, both included. */
   function catchLines(of: Engine): string[] {
-    return of.lines.slice(of.lines.indexOf("SING"), of.lines.lastIndexOf(GLITCH_LINE) + 1);
+    return of.lines.slice(of.lines.indexOf(SINGLE_LINE), of.lines.lastIndexOf(GLITCH_LINE) + 1);
   }
 
   // 4 ms: what each line costs the Simulated engine in a browser, the nested-timer clamp.
   it.each([REPLY_MS, 4])(
-    "arms a Single, then sends the glitch on a line of its own 5 ms after the Single went out, when replies take %i ms",
+    "turns CH2 on, when it is off, and arms a Single in one line, then sends the glitch on a line of its own 5 ms after it went out, when replies take %i ms",
     async (replyMs) => {
       const live = await connected();
       engine.replyMs = replyMs;
@@ -445,19 +447,83 @@ describe("LiveDisplay.catchGlitch", () => {
       const catching = live.catchGlitch();
       await vi.advanceTimersByTimeAsync(30);
       await catching;
-      expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
-      const single = engine.arrivedAt.get("SING") ?? NaN;
+      expect(commands(engine)).toEqual([SINGLE_LINE, GLITCH_LINE]);
+      const single = engine.arrivedAt.get(SINGLE_LINE) ?? NaN;
       expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(5);
       expect(live.state.message).toBeNull();
     },
   );
+
+  it("sends a plain Single when CH2 is on, which keeps the measurement statistics, with the same 5 ms to the glitch", async () => {
+    const live = await connected();
+    engine.enabled = [true, true, false, false];
+    await vi.advanceTimersByTimeAsync(5 * REPLY_MS); // A frame reports it.
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await catching;
+    expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
+    const single = engine.arrivedAt.get("SING") ?? NaN;
+    expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(5);
+  });
+
+  it.each([
+    { was: true, line: SINGLE_LINE },
+    { was: false, line: "SING" },
+  ])(
+    "goes by the frame on the wire when pressed, not by the CH2 state shown then ($was)",
+    async ({ was, line }) => {
+      const live = await connected();
+      engine.enabled = [true, was, false, false];
+      await vi.advanceTimersByTimeAsync(5 * REPLY_MS);
+      engine.enabled = [true, !was, false, false]; // The frame on the wire will report this.
+      expect(live.state.enabled[1]).toBe(was);
+      const catching = live.catchGlitch();
+      await vi.advanceTimersByTimeAsync(20);
+      await catching;
+      expect(commands(engine)).toEqual([line, GLITCH_LINE]);
+    },
+  );
+
+  it("turns CH2 on when no frame has reported the channel states yet", async () => {
+    const live = display({ handshakeSamples: 1 });
+    const connecting = live.connect(URL);
+    await vi.advanceTimersByTimeAsync(0);
+    engine.enabled = [true, true, false, false];
+    engine.frameErrors = ['-102,"Syntax error"'];
+    engine.repliesBeforeErrors = false; // The first frame line replies nothing.
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    await connecting;
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await catching;
+    expect(live.state.frameError).toContain("Syntax error");
+    expect(commands(engine)).toEqual([SINGLE_LINE, GLITCH_LINE]);
+  });
+
+  it("sends no glitch when the connection drops after the Single", async () => {
+    const live = await connected();
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(3); // The Single has its answer.
+    engine.socket.drop(1001, "going away");
+    await vi.advanceTimersByTimeAsync(20);
+    await catching;
+    expect(commands(engine)).toEqual([SINGLE_LINE]);
+    expect(live.state.connection).toBe("disconnected");
+    expect(live.state.message).toContain("going away");
+    expect(canCatchGlitch(live.state)).toBe(false);
+    const reconnecting = live.connect(URL);
+    await vi.advanceTimersByTimeAsync(20);
+    await reconnecting;
+    expect(canCatchGlitch(live.state)).toBe(true);
+    expect(commands(engine)).toEqual([]);
+  });
 
   it("sends no frame line from the Single until the glitch line, then reads frames again", async () => {
     const live = await connected();
     const catching = live.catchGlitch();
     await vi.advanceTimersByTimeAsync(20);
     await catching;
-    expect(catchLines(engine)).toEqual(["SING", GLITCH_LINE]);
+    expect(catchLines(engine)).toEqual([SINGLE_LINE, GLITCH_LINE]);
     const after = engine.lines.slice(engine.lines.indexOf(GLITCH_LINE) + 1);
     expect(after.length).toBeGreaterThan(0);
     expect(after.every((line) => line.startsWith(READ_CLOCK))).toBe(true);
@@ -471,7 +537,7 @@ describe("LiveDisplay.catchGlitch", () => {
     expect(second).toBe(first);
     await vi.advanceTimersByTimeAsync(20);
     await Promise.all([first, second]);
-    expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
+    expect(commands(engine)).toEqual([SINGLE_LINE, GLITCH_LINE]);
     expect(engine.lines.at(-1)?.startsWith(`${READ_CLOCK};`)).toBe(true); // Then frames again.
   });
 
@@ -483,7 +549,7 @@ describe("LiveDisplay.catchGlitch", () => {
     const second = live.catchGlitch();
     await vi.advanceTimersByTimeAsync(20);
     await second;
-    expect(commands(engine)).toEqual(["SING", GLITCH_LINE, "SING", GLITCH_LINE]);
+    expect(commands(engine)).toEqual([SINGLE_LINE, GLITCH_LINE, SINGLE_LINE, GLITCH_LINE]);
   });
 
   it("reports catching in its state from the call to the end of the glitch line", async () => {
@@ -537,14 +603,14 @@ describe("LiveDisplay.catchGlitch", () => {
     const first = engine;
     const catching = live.catchGlitch();
     await vi.advanceTimersByTimeAsync(2 * REPLY_MS); // The Single has its answer.
-    expect(commands(first)).toEqual(["SING"]);
+    expect(commands(first)).toEqual([SINGLE_LINE]);
     const reconnecting = live.connect(URL);
     await vi.advanceTimersByTimeAsync(REPLY_MS);
     expect(live.state.connection).toBe("connected"); // With 3 ms of the wait left.
     await vi.advanceTimersByTimeAsync(20);
     await Promise.all([catching, reconnecting]);
     expect(engine).not.toBe(first);
-    expect(commands(first)).toEqual(["SING"]);
+    expect(commands(first)).toEqual([SINGLE_LINE]);
     expect(commands(engine)).toEqual([]);
   });
 
