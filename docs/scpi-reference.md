@@ -14,7 +14,12 @@ The engine serves SCPI over TCP on `127.0.0.1:5025` by default (PyVISA resource 
 - A connection with no command and no reply for the idle timeout (300 s by default) is closed. A partial line does not count as a command. A Session waiting on `*OPC?` or `*WAI` is never idle.
 - Closing the connection ends the Session at once: a line still waiting on `*OPC?` or `*WAI` is dropped, and lines not yet run are not run. Keep the connection open until every reply has been read.
 - A client that sends 4 KB or more behind a line waiting on `*OPC?` or `*WAI` and then disconnects is noticed only when that line ends (the Single completes, or any connection sends `STOP`, `RUN` or `*RST`).
-- HTTP is refused on the TCP port, so that a web page cannot drive the instrument by submitting a form to it: a line that starts like an HTTP request line (a word without `:`, one space, then `/`, as in `POST / HTTP/1.1`, which no valid SCPI line does) closes the connection without a reply, and nothing after it runs. The engine logs a `refuse` event with the reason `HTTP request`, after the connection's `disconnect`.
+- HTTP and TLS are refused on the TCP port, so that a web page cannot drive the instrument by having the browser send a request to it. A line that starts in one of these ways closes the connection without a reply, and nothing after it runs:
+  - like an HTTP request line: a word without `:`, one space, then `/`, as in `POST / HTTP/1.1`. No valid SCPI line does.
+  - with `Host:` in any letter case, then white space. No valid SCPI line does.
+  - with the bytes 0x16 0x03, which open a TLS handshake. Both count as [white space](#white-space), so a line that is otherwise valid SCPI is refused too if it starts with them.
+
+  The engine logs a `refuse` event with the reason `HTTP or TLS`, after the connection's `disconnect`.
 - TCP keepalive probes a silent connection after 30 s, 3 times 5 s apart: a client whose host loses power or network, sending no FIN or RST, is closed within about 45 s, even while it waits on `*OPC?` (unless it sent 4 KB or more behind that line, as above).
 - No command runs a program or reads or writes a file.
 - The engine logs connects, refused connections, disconnects (with the reason), over-long lines and I/O errors to standard error, one JSON object per line. The `listening` event names the `transport`: `tcp` or `websocket`.
@@ -57,7 +62,7 @@ Commands on one line are separated by `;` and run in order.
 
 White space is any byte from 0x00 to 0x20 except `\n` (IEEE 488.2 white space): space, tab, `\r`, NUL and the other control characters. `\n` ends a line, so it never appears inside one; a caller of the facade that passes it inside a line gets a syntax error.
 
-- Allowed, and ignored, at the start and end of a line, around `;` and around `,`. So a stray `\r`, as in a line ending `\r\r\n`, is ignored.
+- Allowed, and ignored, at the start and end of a line, around `;` and around `,`. So a stray `\r`, as in a line ending `\r\r\n`, is ignored. The one exception: over TCP, a line that starts with the bytes 0x16 0x03 is [refused](#connecting).
 - Required between a header and its first parameter: `FREQ 1` has a parameter; `FREQ,1` is a syntax error.
 - Allowed between a number and its unit suffix: `1 kHz` is `1kHz`.
 - Not allowed inside a header (`SYST: ERR?`), inside a number (`1 E3`) or inside a keyword.

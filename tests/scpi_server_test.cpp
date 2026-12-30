@@ -180,13 +180,14 @@ INSTANTIATE_TEST_SUITE_P(
         // Far longer than any buffer the server keeps, with a NUL and bytes over 0x7F in it.
         OversizedLine{"*IDN?\0\xff\x80"sv, std::size_t{1} << 20, "\n"}));
 
-// HTTP sent to the SCPI port (#129).
-class HttpOnScpiPortTest : public ScpiServerTest {
+// HTTP or TLS sent to the SCPI port (#129).
+class HttpOrTlsTest : public ScpiServerTest {
  protected:
-  /// What follows the request line when a web page submits a form: headers, then a body it chose,
-  /// here lines that would set Generator 1's frequency and reply.
+  /// What follows when a web page submits a form: a header, then a body it chose, here lines that
+  /// would set Generator 1's frequency and reply. It has no `Host:`, which would be refused itself
+  /// and hide that the opening was not.
   static constexpr std::string_view kFormSubmission =
-      "Host: 127.0.0.1:5025\r\nContent-Type: text/plain\r\n\r\nSOUR1:FREQ 4321\r\nSOUR1:FREQ?\r\n";
+      "Content-Type: text/plain\r\n\r\nSOUR1:FREQ 4321\r\nSOUR1:FREQ?\r\n";
 
   /// Sends each of `opening` in its own write, the last with kFormSubmission behind it, and expects
   /// the connection closed with nothing of the form run.
@@ -204,53 +205,63 @@ class HttpOnScpiPortTest : public ScpiServerTest {
   }
 };
 
-// What a client sends up to the end of its request line, as views: see OversizedLine.
-class HttpRequestLineTest : public HttpOnScpiPortTest,
-                            public testing::WithParamInterface<std::string_view> {};
+// What a client sends up to the end of the line that is refused, as views: see OversizedLine.
+class HttpOrTlsLineTest : public HttpOrTlsTest,
+                          public testing::WithParamInterface<std::string_view> {};
 
-TEST_P(HttpRequestLineTest, ClosesTheConnectionAndRunsNothingAfterIt) {
+TEST_P(HttpOrTlsLineTest, ClosesTheConnectionAndRunsNothingAfterIt) {
   expect_refused({std::string(GetParam())});
 }
 
-INSTANTIATE_TEST_SUITE_P(Openings, HttpRequestLineTest,
+INSTANTIATE_TEST_SUITE_P(Openings, HttpOrTlsLineTest,
                          testing::Values("POST / HTTP/1.1\r\n"sv, "GET /page?a=1 HTTP/1.1\n"sv,
                                          // A script may choose the method: any HTTP token.
                                          "*x-1' / HTTP/1.1\r\n"sv,
                                          // Behind an empty line, and behind SCPI.
                                          "\r\nPOST / HTTP/1.1\r\n"sv,
-                                         "*IDN?\nPOST / HTTP/1.1\r\n"sv));
+                                         "*IDN?\nPOST / HTTP/1.1\r\n"sv,
+                                         // A header, whatever its case and white space.
+                                         "Host: 127.0.0.1:5025\r\n"sv, "hOsT:\t127.0.0.1\n"sv,
+                                         // The start of a TLS ClientHello.
+                                         "\x16\x03\x01\x02\x00\x01\x00\x01\xFC\x03\x03\n"sv));
 
 // The line is kept only up to the limit, so its ` HTTP/1.1` is never seen.
-TEST_F(HttpOnScpiPortTest, ClosesTheConnectionOnARequestLineOverTheLineLimit) {
+TEST_F(HttpOrTlsTest, ClosesTheConnectionOnARequestLineOverTheLineLimit) {
   expect_refused({"POST /" + std::string(2 * Instrument::kMaxLineLength, 'a') + " HTTP/1.1\r\n"});
 }
 
-TEST_F(HttpOnScpiPortTest, ClosesTheConnectionOnARequestLineSplitAcrossWrites) {
+// Only the method is kept, so its ` /` is never seen; the `Host:` header behind it is.
+TEST_F(HttpOrTlsTest, ClosesTheConnectionOnAMethodOverTheLineLimit) {
+  expect_refused({std::string(Instrument::kMaxLineLength + 1, 'A') + " / HTTP/1.1\r\nHost: a\r\n"});
+}
+
+TEST_F(HttpOrTlsTest, ClosesTheConnectionOnARequestLineSplitAcrossWrites) {
   expect_refused({"PO", "ST ", "/ HTTP/1.1\r\n"});
 }
 
-TEST_F(HttpOnScpiPortTest, IsLoggedAsARefusalOnceTheSocketIsClosed) {
+TEST_F(HttpOrTlsTest, IsLoggedAsARefusalOnceTheSocketIsClosed) {
   Client browser(port());
   browser.send("POST / HTTP/1.1\r\n");
 
   const std::vector<nlohmann::json> events = server->events_once_logged("refuse");
 
   const nlohmann::json refuse = first_event(events, "refuse");
-  EXPECT_EQ(refuse["reason"], "HTTP request");
+  EXPECT_EQ(refuse["reason"], "HTTP or TLS");
   EXPECT_EQ(refuse["peer"], first_event(events, "connect")["peer"]);
   // The Session it had opened ends too.
-  EXPECT_EQ(first_event(events, "disconnect")["reason"], "HTTP request");
+  EXPECT_EQ(first_event(events, "disconnect")["reason"], "HTTP or TLS");
   EXPECT_THAT(server->events_logged_while_socket_open(), testing::IsEmpty());
 }
 
-// Lines that hold parts of an HTTP request but are not one: each is SCPI or an ordinary error, and
-// the connection carries on.
-TEST_F(HttpOnScpiPortTest, LinesThatOnlyResembleHttpKeepTheConnection) {
+// Lines that hold parts of HTTP or TLS but are neither: each is SCPI or an ordinary error, and the
+// connection carries on.
+TEST_F(HttpOrTlsTest, LinesThatOnlyResembleHttpOrTlsKeepTheConnection) {
   Client client(port());
 
   for (const std::string_view line :
        {R"(SOUR1:FREQ "POST / HTTP/1.1")"sv, "RUN\t\"POST / HTTP/1.1\""sv, "RUN\t'a /b'"sv,
-        "SOUR1:FREQ 'Host: localhost'"sv, "Host: localhost"sv, "HTTP/1.1"sv, "SOUR1:FREQ /2"sv}) {
+        "SOUR1:FREQ 'Host: localhost'"sv, "Host:"sv, "Host:LEV 1"sv, "HTTP/1.1"sv,
+        "SOUR1:FREQ /2"sv, "\x16*CLS"sv}) {
     client.send(line);
     EXPECT_THAT(client.query("\n*CLS;*IDN?"), idn_reply()) << line;
   }

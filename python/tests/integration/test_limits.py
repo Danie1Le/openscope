@@ -1,5 +1,5 @@
 """The server's protection limits: 4 KB lines, 64 MiB replies, 8 clients, the idle timeout and no
-HTTP (docs/scpi-reference.md, Connecting and Lines)."""
+HTTP or TLS (docs/scpi-reference.md, Connecting and Lines)."""
 
 import contextlib
 import socket
@@ -153,7 +153,7 @@ def test_an_http_form_submission_is_refused_and_its_body_never_runs(engine):
         with contextlib.suppress(ConnectionResetError):
             assert browser.recv(4096) == b""
 
-    engine.wait_for("refuse", reason="HTTP request")
+    engine.wait_for("refuse", reason="HTTP or TLS")
     assert engine.raw_session().query("SOUR1:FREQ?") == "2000"
     assert ordinary.query("SOUR1:FREQ 3000;FREQ?") == "3000"
 
