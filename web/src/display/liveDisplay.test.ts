@@ -704,8 +704,8 @@ describe("LiveDisplay.catchGlitch", () => {
 
   it("sends the Single as soon as the frame line on the wire has its answer", async () => {
     const live = await connected();
-    engine.replyMs = 10;
-    await vi.advanceTimersByTimeAsync(REPLY_MS + 5); // A frame line is half-way to its answer.
+    engine.replyMs = 3; // Under the clamp below, so a timer started at the press shows too.
+    await vi.advanceTimersByTimeAsync(REPLY_MS + 1); // A frame line is on its way to its answer.
     const frameSentAt = engine.arrivedAt.get(engine.lines.at(-1) ?? "") ?? NaN;
     const { setTimeout } = globalThis; // With the browser's clamp, so a timer of its own shows.
     vi.spyOn(globalThis, "setTimeout").mockImplementation((run: () => void, ms = 0) =>
@@ -714,7 +714,7 @@ describe("LiveDisplay.catchGlitch", () => {
     const catching = live.catchGlitch();
     await vi.advanceTimersByTimeAsync(60);
     await catching;
-    expect((engine.arrivedAt.get(SINGLE_LINE) ?? NaN) - frameSentAt).toBe(10);
+    expect((engine.arrivedAt.get(SINGLE_LINE) ?? NaN) - frameSentAt).toBe(3);
   });
 
   it("sends a plain Single when CH2 is on, which keeps the measurement statistics, with the same 5 ms to the glitch", async () => {
