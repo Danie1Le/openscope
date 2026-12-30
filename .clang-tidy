@@ -1,6 +1,6 @@
 ---
 # Broad check families, minus checks that fight GoogleTest macros or flag
-# ordinary code as noise. Every remaining finding fails the build.
+# ordinary code as noise. Every remaining finding is an error.
 Checks: >
   bugprone-*,
   cppcoreguidelines-*,

@@ -57,7 +57,7 @@ Formatting and lint use the committed `.clang-format` and `.clang-tidy`:
 
 ```sh
 clang-format-18 --dry-run --Werror $(git ls-files '*.cpp' '*.hpp')
-CXX=clang++-18 cmake --fresh --preset debug -DCMAKE_CXX_CLANG_TIDY=clang-tidy-18   # then build: findings fail it
+CXX=clang++-18 cmake --fresh --preset debug && run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -quiet -p build/debug   # no build needed; fails on any finding
 ```
 
 ## Running the engine
@@ -203,7 +203,7 @@ build/benchmark/bench/live_run 60   # live mode at 4 channels x 1 MS/s for 60 s 
 
 ## CI
 
-Every pull request runs the format check (clang-format and ruff), GCC debug and release, Clang debug with clang-tidy, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks. Neither are the Web display job, which type-checks, lints, unit-tests and builds `web/`, and the Web display e2e job, which measures the display against the release engine.
+Every pull request runs the format check (clang-format and ruff), GCC debug and release, clang-tidy on the Clang debug configuration, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run and the pytest suite. The benchmarks run too, but they are only reported and never block a merge. `main` requires the other checks to pass before a pull request can merge. GCC release (with pytest) and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner); they are not required checks. Neither are the Web display job, which type-checks, lints, unit-tests and builds `web/`, and the Web display e2e job, which measures the display against the release engine.
 
 ## License
 
