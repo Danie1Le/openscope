@@ -134,6 +134,18 @@ def test_a_ninth_client_is_refused_until_one_leaves(engine, open_client, transpo
     assert all(client.identify() for client in clients[1:])
 
 
+@pytest.mark.parametrize("sent", [b"", b"*IDN?"], ids=["nothing", "part of a line"])
+def test_connections_that_send_no_line_do_not_keep_a_client_out(engine, open_client, sent):
+    with contextlib.ExitStack() as silent:
+        for _ in range(MAX_CLIENTS):
+            address = ("127.0.0.1", engine.port)
+            silent.enter_context(socket.create_connection(address, PATIENCE)).sendall(sent)
+
+        assert open_client(engine.port).identify().manufacturer == "OpenScope"
+
+        engine.wait_for("disconnect", reason="made room for a new client")
+
+
 def test_an_http_form_submission_is_refused_and_its_body_never_runs(engine):
     ordinary = engine.raw_session()
     assert ordinary.query("SOUR1:FREQ 2000;FREQ?") == "2000"

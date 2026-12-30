@@ -39,6 +39,7 @@
 #include "instrument_fixture.hpp"
 #include "openscope/instrument.hpp"
 #include "openscope/server/connection.hpp"
+#include "openscope/server/scpi_server.hpp"
 #include "openscope/server/server_options.hpp"
 #include "scpi_session.hpp"
 #include "server_fixture.hpp"
@@ -533,6 +534,34 @@ TEST_F(WebSocketServerTest, RefusesAConnectionBeyondTheClientLimit) {
   EXPECT_EQ(first_event(server->events(), "refuse")["reason"], "too many clients");
   clients.pop_back();  // Disconnecting frees a slot.
   EXPECT_THAT(test::admitted<WebSocketClient>(port())->query("*IDN?"), idn_reply());
+}
+
+TEST_F(WebSocketServerTest, ConnectionsThatNeverUpgradeDoNotKeepANewClientOut) {
+  const std::vector<std::unique_ptr<Client>> silent =
+      test::all_connected(port(), "GET / HTTP/1.1\r\n");
+
+  WebSocketClient client(port());
+
+  EXPECT_THAT(client.query("*IDN?"), idn_reply());
+  const std::vector<nlohmann::json> events = server->events();
+  EXPECT_EQ(test::peers_of(events_named(events, "refuse")), std::vector{silent.front()->peer()});
+  EXPECT_EQ(first_event(events, "refuse")["reason"], "made room for a new client");
+}
+
+// The rule is the TCP server's: a finished upgrade is not a line.
+TEST_F(WebSocketServerTest, UpgradedConnectionsThatHaveRunNoLineDoNotKeepANewClientOut) {
+  std::vector<std::unique_ptr<WebSocketClient>> silent;
+  while (silent.size() < ScpiServer::kMaxClients) {
+    silent.push_back(std::make_unique<WebSocketClient>(port()));
+    ASSERT_TRUE(silent.back()->upgraded());
+  }
+
+  WebSocketClient client(port());
+
+  EXPECT_THAT(client.query("*IDN?"), idn_reply());
+  EXPECT_TRUE(silent[0]->closed_by_server());
+  EXPECT_THAT(silent[1]->query("*IDN?"), idn_reply());
+  EXPECT_EQ(server->first_logged("disconnect")["reason"], "made room for a new client");
 }
 
 TEST_F(WebSocketServerTest, ClosesAConnectionThatStaysIdle) {

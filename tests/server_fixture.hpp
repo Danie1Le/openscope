@@ -251,6 +251,13 @@ class Client {
   /// The port of this end of the connection.
   [[nodiscard]] std::uint16_t local_port() const { return socket_.local_endpoint().port(); }
 
+  /// This client as the server's log names it.
+  [[nodiscard]] std::string peer() const {
+    std::ostringstream text;
+    text << socket_.local_endpoint();
+    return text.str();
+  }
+
   /// How many bytes have arrived that nothing has read yet, without reading them.
   [[nodiscard]] std::size_t unread() const { return socket_.available(); }
 
@@ -318,6 +325,27 @@ std::vector<std::unique_ptr<C>> all_admitted(std::uint16_t port) {
     clients.push_back(admitted<C>(port));
   }
   return clients;
+}
+
+/// ScpiServer::kMaxClients raw connections, oldest first, that have each sent `bytes`. They hold
+/// every slot, but none has run a line when `bytes` does not complete one.
+inline std::vector<std::unique_ptr<Client>> all_connected(std::uint16_t port,
+                                                          std::string_view bytes = "") {
+  std::vector<std::unique_ptr<Client>> clients;
+  for (std::size_t i = 0; i < ScpiServer::kMaxClients; ++i) {
+    clients.push_back(std::make_unique<Client>(port));
+    clients.back()->send(bytes);
+  }
+  return clients;
+}
+
+/// The peers of `events`, in order, as the log names them.
+inline std::vector<std::string> peers_of(const std::vector<nlohmann::json>& events) {
+  std::vector<std::string> peers;
+  std::ranges::transform(events, std::back_inserter(peers), [](const nlohmann::json& event) {
+    return event["peer"].get<std::string>();
+  });
+  return peers;
 }
 
 /// Matches the reply to `*IDN?`, which shows that a line ran and the connection works.
