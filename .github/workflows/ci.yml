@@ -203,7 +203,7 @@ jobs:
       # Writes build/debug/compile_commands.json, which lists every file under src/ and tests/.
       - run: cmake --preset debug
       # One process per core. It checks every file, then fails if any had a finding: .clang-tidy
-      # makes each one an error.
+      # makes each one an error. "N warnings generated" counts what the checks and filters left out.
       - run: run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -quiet -p build/debug
 
   fuzz:
