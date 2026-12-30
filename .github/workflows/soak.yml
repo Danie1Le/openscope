@@ -26,6 +26,7 @@ jobs:
     # The longest a hosted job may run; the soak step has its own, shorter bound.
     timeout-minutes: 360
     env:
+      CC: gcc-14 # As in ci.yml, so vcpkg restores its packages from the cache.
       CXX: g++-14
       # Read by the scripts from the environment only, never expanded into them.
       OPENSCOPE_SOAK_SECONDS: ${{ inputs.seconds }}

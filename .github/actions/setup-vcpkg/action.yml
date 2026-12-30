@@ -11,8 +11,10 @@ runs:
       with:
         path: ~/.cache/vcpkg/archives
         # The architecture keeps x64 and arm64 runners, which build different triplets, apart.
-        key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.CXX }}-${{ hashFiles('vcpkg.json') }}
-        restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.CXX }}-
+        # vcpkg hashes both compilers into every package, so both are in the key; a job that sets no CC
+        # uses the system cc, and its key has CXX alone.
+        key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.CC && format('{0}-', env.CC) }}${{ env.CXX }}-${{ hashFiles('vcpkg.json') }}
+        restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.CC && format('{0}-', env.CC) }}${{ env.CXX }}-
     - name: Fetch and bootstrap vcpkg
       shell: bash
       run: |
