@@ -283,6 +283,7 @@ describe("a LiveDisplay on a Simulated engine", () => {
     { ch2: "off", floorMs: 4 },
     { ch2: "on", floorMs: 0 },
     { ch2: "on", floorMs: 4 },
+    { ch2: "turned on while Stopped", floorMs: 4 },
   ])(
     "freezes a capture whose CH2 holds the whole 1.5 V, 20-sample glitch it catches, from CH2 $ch2, timers clamped to $floorMs ms",
     async ({ ch2, floorMs }) => {
@@ -291,7 +292,8 @@ describe("a LiveDisplay on a Simulated engine", () => {
       await settled(live.connect("demo"));
       // The demo's trigger channel: at 500 Hz the Single waits longest for its trigger event.
       await settled(live.command("SOUR1:FREQ 500"));
-      await settled(live.setChannel(2, ch2 === "on"));
+      if (ch2 === "turned on while Stopped") await settled(live.stop());
+      await settled(live.setChannel(2, ch2 !== "off"));
       await settled(live.catchGlitch());
       await vi.advanceTimersByTimeAsync(30); // Room for the Single's capture to complete.
       expect(live.state).toMatchObject({ message: null, enabled: [true, true, false, false] });

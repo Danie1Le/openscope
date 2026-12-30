@@ -423,6 +423,7 @@ describe("LiveDisplay commands", () => {
 
 describe("LiveDisplay.catchGlitch", () => {
   /** The lines themselves, not built from GLITCH: they are what the engine must receive. */
+  /** The Single when CH2 is off, as it is on the fake engine; with CH2 on it is a plain SING. */
   const SINGLE_LINE = "CHAN2:DISP ON;:SING";
   const GLITCH_LINE = "SOUR2:FAUL GLIT,1.5,20";
 
@@ -438,7 +439,7 @@ describe("LiveDisplay.catchGlitch", () => {
 
   // 4 ms: what each line costs the Simulated engine in a browser, the nested-timer clamp.
   it.each([REPLY_MS, 4])(
-    "turns CH2 on and arms a Single in one line, then sends the glitch on a line of its own 5 ms after it went out, when replies take %i ms",
+    "turns CH2 on, when it is off, and arms a Single in one line, then sends the glitch on a line of its own 5 ms after it went out, when replies take %i ms",
     async (replyMs) => {
       const live = await connected();
       engine.replyMs = replyMs;
@@ -453,14 +454,49 @@ describe("LiveDisplay.catchGlitch", () => {
     },
   );
 
-  it("turns CH2 on even when the last frame said it is on: another Session may have turned it off since", async () => {
+  it("sends a plain Single when CH2 is on, which keeps the measurement statistics, with the same 5 ms to the glitch", async () => {
     const live = await connected();
     engine.enabled = [true, true, false, false];
-    await vi.advanceTimersByTimeAsync(5 * REPLY_MS);
-    expect(live.state.enabled[1]).toBe(true);
+    await vi.advanceTimersByTimeAsync(5 * REPLY_MS); // A frame reports it.
     const catching = live.catchGlitch();
     await vi.advanceTimersByTimeAsync(20);
     await catching;
+    expect(commands(engine)).toEqual(["SING", GLITCH_LINE]);
+    const single = engine.arrivedAt.get("SING") ?? NaN;
+    expect((engine.arrivedAt.get(GLITCH_LINE) ?? NaN) - single).toBe(5);
+  });
+
+  it.each([
+    { was: true, line: SINGLE_LINE },
+    { was: false, line: "SING" },
+  ])(
+    "goes by the frame on the wire when pressed, not by the CH2 state shown then ($was)",
+    async ({ was, line }) => {
+      const live = await connected();
+      engine.enabled = [true, was, false, false];
+      await vi.advanceTimersByTimeAsync(5 * REPLY_MS);
+      engine.enabled = [true, !was, false, false]; // The frame on the wire will report this.
+      expect(live.state.enabled[1]).toBe(was);
+      const catching = live.catchGlitch();
+      await vi.advanceTimersByTimeAsync(20);
+      await catching;
+      expect(commands(engine)).toEqual([line, GLITCH_LINE]);
+    },
+  );
+
+  it("turns CH2 on when no frame has reported the channel states yet", async () => {
+    const live = display({ handshakeSamples: 1 });
+    const connecting = live.connect(URL);
+    await vi.advanceTimersByTimeAsync(0);
+    engine.enabled = [true, true, false, false];
+    engine.frameErrors = ['-102,"Syntax error"'];
+    engine.repliesBeforeErrors = false; // The first frame line replies nothing.
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    await connecting;
+    const catching = live.catchGlitch();
+    await vi.advanceTimersByTimeAsync(20);
+    await catching;
+    expect(live.state.frameError).toContain("Syntax error");
     expect(commands(engine)).toEqual([SINGLE_LINE, GLITCH_LINE]);
   });
 

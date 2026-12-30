@@ -11,8 +11,8 @@ import { glitchAt } from "../src/test/glitch";
 declare global {
   interface Window {
     /**
-     * Runs with CH2 off, then catches a glitch, `count` times; for each, where the CH2 frame drawn
-     * after it holds the spike (glitchAt), or null.
+     * Runs, then catches a glitch, `count` times, with CH2 off and on in turn before the catch; for
+     * each, where the CH2 frame drawn after it holds the spike (glitchAt), or null.
      */
     catchGlitches?: (count: number) => Promise<(number | null)[]>;
   }
@@ -41,7 +41,7 @@ window.catchGlitches = async (count) => {
   await live.command("SOUR1:FREQ 500");
   const found: (number | null)[] = [];
   for (let catches = 0; catches < count; catches += 1) {
-    await live.setChannel(2, false); // The catch turns it on (#130).
+    await live.setChannel(2, catches % 2 === 1); // Off, the catch turns it on (#130).
     await live.run();
     await sleep(RUNNING_MS);
     await live.catchGlitch();
