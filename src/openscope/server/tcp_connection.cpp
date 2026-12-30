@@ -28,6 +28,16 @@ namespace {
 /// What ends every reply.
 constexpr std::string_view kNewline = "\n";
 
+/// Whether `line` is the request line of an HTTP request, which a web page can have a browser send
+/// to this port (#129): `<method> /<path> HTTP/1.1`, a method being any characters but white space
+/// and `:`. The version is not looked at, since a long path pushes it past where a line is cut.
+/// Never true of valid SCPI: the first white space ends the header, and no parameter starts with
+/// `/`; a string that holds ` /` only comes after that white space.
+bool is_http_request_line(std::string_view line) {
+  const auto ends_method = [](char c) { return static_cast<unsigned char>(c) <= ' ' || c == ':'; };
+  return std::string_view(std::ranges::find_if(line, ends_method), line.end()).starts_with(" /");
+}
+
 }  // namespace
 
 TcpConnection::TcpConnection(const ConnectionContext& context, tcp::socket socket, std::string peer)
@@ -69,6 +79,10 @@ void TcpConnection::run_next_line() {
   if (newline != std::string::npos) {
     if (line_.ends_with('\r')) {
       line_.pop_back();
+    }
+    if (is_http_request_line(line_)) {
+      refuse("HTTP request");
+      return;
     }
     stage_ = Stage::kExecuting;
     run_line(std::exchange(line_, {}));
