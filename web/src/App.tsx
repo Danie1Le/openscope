@@ -30,6 +30,9 @@ function startingPageEngine(): StartingEngine {
     : { url: demo.DEMO_ENGINE, connectNow: true };
 }
 
+/** Where the demo page's links lead: the repository's files on GitHub. */
+const REPOSITORY = "https://github.com/Danie1Le/openscope/blob/main";
+
 /** How often the overlay refreshes; drawing itself runs on every animation frame. */
 const OVERLAY_INTERVAL_MS = 250;
 
@@ -140,7 +143,7 @@ export function App() {
       </header>
 
       <div className="screen" style={SCREEN_STYLE}>
-        <canvas ref={canvas} aria-label="Oscilloscope screen" data-testid="screen" />
+        <canvas ref={canvas} role="img" aria-label="Oscilloscope screen" data-testid="screen" />
         {metrics === null ? null : <MetricsOverlay metrics={metrics} />}
         {state.frameError === null ? null : <p className="frame-error">{state.frameError}</p>}
       </div>
@@ -179,9 +182,14 @@ export function App() {
         </div>
       </footer>
       {demo === null ? null : (
-        <p className="demo-hint">
-          Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.
-        </p>
+        <>
+          <p className="demo-hint">
+            Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.
+          </p>
+          <p className="demo-hint">
+            <a href={`${REPOSITORY}/README.md#build-and-test`}>Run the real engine</a>
+          </p>
+        </>
       )}
     </main>
   );
@@ -189,13 +197,12 @@ export function App() {
 
 /** Says the page is a demo, always and with no way to dismiss it, and links the real results. */
 function DemoBanner() {
-  const repository = "https://github.com/Danie1Le/openscope/blob/main";
   return (
     <p className="demo-banner" role="note">
       Demo mode: simulated signals running in your browser. The real system is a C++20 oscilloscope
       engine serving SCPI over TCP and WebSocket. See the{" "}
-      <a href={`${repository}/docs/media/openscope-web.mp4`}>video</a> and the{" "}
-      <a href={`${repository}/docs/benchmarks.md`}>measured results</a>.
+      <a href={`${REPOSITORY}/docs/media/openscope-web.mp4`}>video</a> and the{" "}
+      <a href={`${REPOSITORY}/docs/benchmarks.md`}>measured results</a>.
     </p>
   );
 }

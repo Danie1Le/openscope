@@ -5,7 +5,7 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 import { DEFAULT_ENGINE_URL } from "../src/scpi/socket";
-import { CHANNEL_COLORS } from "../src/scope/draw";
+import { CHANNEL_COLORS, SCREEN_BACKGROUND } from "../src/scope/draw";
 import { CHANNELS } from "../src/scope/frame";
 import { setHidden } from "./visibility";
 
@@ -60,6 +60,15 @@ async function expectBannerShown(page: Page): Promise<void> {
     window.scrollTo(0, 0);
   });
   await expect(banner).toBeInViewport();
+}
+
+/** The page is no wider than its window. */
+async function expectNoSidewaysScroll(page: Page): Promise<void> {
+  const { scrollWidth, clientWidth } = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return { scrollWidth, clientWidth };
+  });
+  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
 }
 
 test("runs the Simulated engine in the page, with no network connection", async ({
@@ -138,12 +147,20 @@ test("says it is a demo and where the real results are, and fits the screen", as
     "https://github.com/Danie1Le/openscope/blob/main/docs/benchmarks.md",
   );
   await expect(banner.getByRole("button")).toHaveCount(0); // Nothing dismisses it.
-  await expect(
-    page.getByText(
-      "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
-      { exact: true },
-    ),
-  ).toBeVisible();
+  const hint = page.getByText(
+    "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
+    { exact: true },
+  );
+  await expect(hint).toBeVisible();
+  // Under the hint, where to build and run the engine the demo simulates (#140).
+  const realEngine = page.getByRole("link", { name: "Run the real engine", exact: true });
+  await expect(realEngine).toBeInViewport({ ratio: 1 }); // With no scrolling.
+  await expect(realEngine).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/openscope/blob/main/README.md#build-and-test",
+  );
+  const [hintBox, linkBox] = [await hint.boundingBox(), await realEngine.boundingBox()];
+  expect(linkBox?.y).toBeGreaterThanOrEqual((hintBox?.y ?? NaN) + (hintBox?.height ?? NaN));
 
   // Its timings are not measurements (ADR 0005). The overlay would show within 250 ms.
   await page.waitForTimeout(SETTLE_MS);
@@ -152,11 +169,7 @@ test("says it is a demo and where the real results are, and fits the screen", as
   await expect(engine).toHaveValue("demo: simulated engine");
   await expect(engine).not.toBeEditable();
 
-  const { scrollWidth, clientWidth } = await page.evaluate(() => {
-    const { scrollWidth, clientWidth } = document.documentElement;
-    return { scrollWidth, clientWidth };
-  });
-  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+  await expectNoSidewaysScroll(page);
 
   // Still shown after the page is used: scrolled to the bottom and back (the phone scrolls).
   await page.evaluate(() => {
@@ -164,4 +177,27 @@ test("says it is a demo and where the real results are, and fits the screen", as
   });
   await expect(banner).toBeVisible();
   await expectBannerShown(page);
+
+  // A phone held sideways: the screen keeps a readable size and the page scrolls down instead.
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect
+    .poll(async () => (await page.getByTestId("screen").boundingBox())?.width)
+    .toBeGreaterThanOrEqual(320);
+  await expectNoSidewaysScroll(page);
+});
+
+test("names the screen as an image and has a page icon", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("img", { name: "Oscilloscope screen", exact: true })).toBeVisible();
+
+  // Without a linked icon the browser asks for /favicon.ico, a 404 on every load (#134).
+  const icon = await page.locator('link[rel="icon"]').evaluate(async (link: HTMLLinkElement) => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    return (await fetch(link.href)).text();
+  });
+  // In the display's own colours: CH1's trace on the screen.
+  expect(icon).toContain(CHANNEL_COLORS[1]);
+  expect(icon).toContain(SCREEN_BACKGROUND);
 });
