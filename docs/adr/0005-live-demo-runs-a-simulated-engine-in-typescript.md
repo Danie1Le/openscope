@@ -8,7 +8,7 @@ The hosted live demo has no server: it is the real web display, built with a dem
 - **It answers only what the demo sends.** That is every line the display sends (`SYST:CLOC?`, `:CHANn:DISP?` and `CHANn:DISP ON|OFF`, `:WAV:FORM REAL;SOUR CHANn;PRE?;DATA?`, `RUN`, `STOP`, `SINGle`, `SYST:ERR?`), the setup setters the demo page sends (`SOURn:FUNC/FREQ/AMPL/OFFS/NOIS`, `TRIG:SOUR/LEV`) and `SOUR2:FAUL GLIT`. These cover the six functions (noise is one of them), the Gaussian noise setting, a rising-edge `AUTO` trigger and the glitch fault. Any other header gets `-113,"Undefined header"`, which differs from the engine for commands the engine has but the demo never sends.
 - **Nothing it times is a measurement.** Captures complete on a virtual 1 MS/s sample clock paced by the browser's clock, with no artificial delay. The whole metrics overlay is hidden in demo mode, clock offset included; `window.__openscopeMetrics` still exists for tests but is shown nowhere. An always-visible banner links to the numbers measured against the real engine (`docs/benchmarks.md`).
 - **The demo never opens a network connection.** It ignores `?engine=` and has no real WebSocket path, so a crafted link cannot point it at another server. The normal build keeps `?engine=`.
-- **The normal build is unaffected.** It contains none of the Simulated engine, and the banner, hint and read-only Engine field render only in demo mode.
+- **The normal build is unaffected.** It contains none of the Simulated engine, and the banner, hint, link to run the real engine and read-only Engine field render only in demo mode.
 
 ## Amendment: Catch a glitch (#103)
 

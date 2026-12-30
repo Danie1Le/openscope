@@ -61,6 +61,15 @@ async function expectBannerShown(page: Page): Promise<void> {
   await expect(banner).toBeInViewport();
 }
 
+/** The page is no wider than its window. */
+async function expectNoSidewaysScroll(page: Page): Promise<void> {
+  const { scrollWidth, clientWidth } = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return { scrollWidth, clientWidth };
+  });
+  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+}
+
 test("runs the Simulated engine in the page, with no network connection", async ({
   page,
   baseURL,
@@ -130,12 +139,20 @@ test("says it is a demo and where the real results are, and fits the screen", as
     "https://github.com/Danie1Le/openscope/blob/main/docs/benchmarks.md",
   );
   await expect(banner.getByRole("button")).toHaveCount(0); // Nothing dismisses it.
-  await expect(
-    page.getByText(
-      "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
-      { exact: true },
-    ),
-  ).toBeVisible();
+  const hint = page.getByText(
+    "Press Catch a glitch to freeze a capture with a spike on CH2, then Run to go live again.",
+    { exact: true },
+  );
+  await expect(hint).toBeVisible();
+  // Under the hint, where to build and run the engine the demo simulates (#140).
+  const realEngine = page.getByRole("link", { name: "Run the real engine", exact: true });
+  await expect(realEngine).toBeInViewport({ ratio: 1 }); // With no scrolling.
+  await expect(realEngine).toHaveAttribute(
+    "href",
+    "https://github.com/Danie1Le/openscope/blob/main/README.md#build-and-test",
+  );
+  const [hintBox, linkBox] = [await hint.boundingBox(), await realEngine.boundingBox()];
+  expect(linkBox?.y).toBeGreaterThanOrEqual((hintBox?.y ?? NaN) + (hintBox?.height ?? NaN));
 
   // Its timings are not measurements (ADR 0005). The overlay would show within 250 ms.
   await page.waitForTimeout(SETTLE_MS);
@@ -144,11 +161,7 @@ test("says it is a demo and where the real results are, and fits the screen", as
   await expect(engine).toHaveValue("demo: simulated engine");
   await expect(engine).not.toBeEditable();
 
-  const { scrollWidth, clientWidth } = await page.evaluate(() => {
-    const { scrollWidth, clientWidth } = document.documentElement;
-    return { scrollWidth, clientWidth };
-  });
-  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+  await expectNoSidewaysScroll(page);
 
   // Still shown after the page is used: scrolled to the bottom and back (the phone scrolls).
   await page.evaluate(() => {
@@ -156,6 +169,13 @@ test("says it is a demo and where the real results are, and fits the screen", as
   });
   await expect(banner).toBeVisible();
   await expectBannerShown(page);
+
+  // A phone held sideways: the screen keeps a readable size and the page scrolls down instead.
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect
+    .poll(async () => (await page.getByTestId("screen").boundingBox())?.width)
+    .toBeGreaterThanOrEqual(320);
+  await expectNoSidewaysScroll(page);
 });
 
 test("names the screen as an image and has a page icon", async ({ page }) => {

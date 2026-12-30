@@ -33,7 +33,8 @@ body {
   background: var(--panel);
 }
 
-.demo-banner a {
+.demo-banner a,
+.demo-hint a {
   color: var(--accent);
 }
 
@@ -76,15 +77,21 @@ body {
   color: var(--bad);
 }
 
-/* As wide as fits, but short enough to leave the controls (and the demo's notes) on screen. */
+/*
+ * As wide as fits, but short enough to leave the controls (and the demo's notes) on screen. A window
+ * too short for that keeps a readable screen and scrolls.
+ */
 .screen {
   position: relative;
-  width: min(100%, calc((100vh - var(--around-screen, 9rem)) * var(--divisions-aspect)));
+  width: min(
+    100%,
+    max(20rem, calc((100vh - var(--around-screen, 9rem)) * var(--divisions-aspect)))
+  );
   margin: 0 auto;
 }
 
 .scope:has(.demo-banner) {
-  --around-screen: 15rem;
+  --around-screen: 17rem;
 }
 
 /* Square divisions: App.tsx sets --divisions-aspect and --screen-background from scope/draw.ts. */
