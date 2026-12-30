@@ -25,7 +25,7 @@ class Pacer {
   std::uint64_t release(Clock::time_point now, double sample_rate, std::uint64_t most);
 
   /// How many samples that fell due `release` has skipped for being over `most`, in all.
-  std::uint64_t skipped() const { return skipped_; }
+  [[nodiscard]] std::uint64_t skipped() const { return skipped_; }
 
  private:
   /// When the samples counted in released_ started falling due, at rate_.

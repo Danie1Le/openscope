@@ -194,7 +194,7 @@ jobs:
     name: Clang debug + clang-tidy
     runs-on: ubuntu-24.04
     # Runner speed varies: with a compile and ctest on top, this took 17 to 28 minutes.
-    timeout-minutes: 90
+    timeout-minutes: 40
     env:
       CXX: clang++-18
     steps:
@@ -205,16 +205,6 @@ jobs:
       # One process per core. It checks every file, then fails if any had a finding: .clang-tidy
       # makes each one an error.
       - run: run-clang-tidy-18 -clang-tidy-binary clang-tidy-18 -quiet -p build/debug
-      - name: Temporary, the same findings and time the previous way
-        if: always()
-        shell: bash
-        run: |
-          lscpu | grep 'Model name'; nproc
-          echo "compile_commands.json: $(jq '[.[].file] | unique | length' build/debug/compile_commands.json) files"
-          jq -r '.[].file' build/debug/compile_commands.json | sed "s|$PWD/||" | sort > database.txt
-          git ls-files 'src/*.cpp' 'tests/*.cpp' | sort | diff - database.txt && echo "same as src/ and tests/ in git"
-          cmake --preset debug -B build/previous -DCMAKE_CXX_CLANG_TIDY=clang-tidy-18 > /dev/null
-          time cmake --build build/previous -- -k 0 || true
 
   fuzz:
     name: Fuzz smoke (60 s)
