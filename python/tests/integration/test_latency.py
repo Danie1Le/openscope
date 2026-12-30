@@ -16,7 +16,7 @@ from engine_helpers import LONGEST_RECORD, NOT_A_NUMBER, SOCKET_ONLY, take_captu
 
 from openscope_client import Measurement
 
-pytestmark = [pytest.mark.latency, SOCKET_ONLY]
+pytestmark = SOCKET_ONLY
 
 #: Commands each test times.
 COMMANDS = 10_000
@@ -54,6 +54,7 @@ def report(record: Callable[[str, object], None], name: str, times: list[float])
     return latency
 
 
+@pytest.mark.latency
 def test_setter_latency(scope, record_testsuite_property):
     # A setter and the client's error check (`SYST:ERR?`, sent with it): one round trip, as a
     # script sees it. SOUR1:FREQ also drops the capture in progress, as every setting does.
@@ -76,6 +77,7 @@ def measurements(engine, scope):
     return [functools.partial(session.query, f"MEAS:{m}? CHAN1") for m in Measurement]
 
 
+@pytest.mark.latency
 def test_measurement_latency_on_the_longest_record(measurements, record_testsuite_property):
     # Results are cached per capture: after this first round every query reads the cache. The
     # first queries are timed on their own below.
@@ -87,6 +89,7 @@ def test_measurement_latency_on_the_longest_record(measurements, record_testsuit
     assert latency.p95 < 100
 
 
+@pytest.mark.latency
 def test_first_measurement_of_a_fresh_longest_record(
     measurements, scope, record_testsuite_property
 ):
@@ -100,6 +103,7 @@ def test_first_measurement_of_a_fresh_longest_record(
     assert latency.p95 < 2000
 
 
+# Not marked `latency`: the run that leaves those out (CI's sanitizer build) keeps this guard (#58).
 def test_pipelined_replies_are_not_delayed(scope):
     # The client sends `SYST:ERR?` behind every query: two replies to one write.
     times = timed(itertools.repeat(scope.identify, 50))

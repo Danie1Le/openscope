@@ -126,7 +126,7 @@ with OpenScope.connect(port=5025) as scope:  # or OpenScope.open_visa("TCPIP0::l
 - `python/tests/unit` tests the client against a scripted stand-in.
 - `python/tests/integration` is the TCP suite. Each test starts the engine named by `OPENSCOPE_ENGINE_PATH` on a free port, drives it over both transports, and checks that it exits cleanly.
 
-CI runs both suites against the release and ASan + UBSan engines, and against the release engine on arm64, and publishes the results as JUnit XML.
+CI runs both suites against the release and ASan + UBSan engines (ASan + UBSan without the latency tests), and against the release engine on arm64, and publishes the results as JUnit XML.
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r python/requirements-dev.txt -e python
