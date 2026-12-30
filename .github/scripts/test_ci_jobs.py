@@ -1,5 +1,6 @@
 """Tests for ci_jobs.py. The `changes` job of ci.yml runs them before it uses the map."""
 
+import re
 import subprocess
 import tempfile
 import unittest
@@ -142,29 +143,34 @@ class ChangedFilesTest(unittest.TestCase):
 
 
 class JobsToRunTest(unittest.TestCase):
-    def test_only_a_pull_request_uses_the_map(self):
-        def docs_only():
-            return ["README.md"]
+    @staticmethod
+    def jobs(event, base):
+        return ci_jobs.jobs_to_run(event, base, files=lambda: ["README.md"])
 
-        self.assertEqual(ci_jobs.jobs_to_run("pull_request", docs_only), set())
+    def test_a_pull_request_into_main_uses_the_map(self):
+        self.assertEqual(self.jobs("pull_request", "main"), set())
+
+    def test_a_pull_request_into_another_branch_runs_everything(self):
+        for base in ["ci/lower-part", "main-2", "x/main", "Main", "", None]:
+            with self.subTest(base):
+                self.assertEqual(self.jobs("pull_request", base), EVERY_JOB)
+
+    def test_every_other_event_runs_everything(self):
         for event in ["push", "workflow_dispatch", ""]:
-            with self.subTest(event):
-                self.assertEqual(ci_jobs.jobs_to_run(event, docs_only), EVERY_JOB)
+            for base in ["main", "", None]:
+                with self.subTest(event=event, base=base):
+                    self.assertEqual(self.jobs(event, base), EVERY_JOB)
 
 
 class GateTest(unittest.TestCase):
-    WORKFLOW = (
-        "on:\n  push:\n\njobs:\n  changes:\n    name: x\n  # why\n"
-        "  web:\n  fuzz:\n  benchmark:\n  ci-gate:\n"
-    )
-    PASSED = {"changes": "success", "web": "success", "fuzz": "success", "benchmark": "success"}
+    PASSED = dict.fromkeys(EVERY_JOB | {"changes"}, "success")
 
-    def problems(self, skip="[]", workflow=WORKFLOW, **results):
+    def problems(self, skip="[]", **results):
         results = self.PASSED | results
         needs = {job: {"result": r, "outputs": {}} for job, r in results.items() if r}
         if "changes" in needs and skip is not None:
             needs["changes"]["outputs"]["skip"] = skip
-        return ci_jobs.gate_problems(needs, workflow)
+        return ci_jobs.gate_problems(needs)
 
     def test_passes_when_every_job_passed(self):
         self.assertEqual(self.problems(), [])
@@ -200,16 +206,14 @@ class GateTest(unittest.TestCase):
             with self.subTest(job):
                 self.assertTrue(any(job in problem for problem in self.problems(**{job: None})))
 
-    def test_fails_when_the_workflow_lists_no_jobs(self):
-        self.assertTrue(self.problems(workflow="on:\n  push:\n"))
-
 
 class WorkflowTest(unittest.TestCase):
     """The map and ci.yml name the same jobs, and each one can be skipped by the map alone."""
 
     def test_the_map_knows_every_job(self):
-        jobs = ci_jobs.job_ids(CI_YML.read_text("utf-8"))
-        self.assertEqual(set(jobs) - {"changes", "ci-gate"}, EVERY_JOB)
+        jobs = CI_YML.read_text("utf-8").partition("\njobs:\n")[2]
+        ids = set(re.findall(r"^  ([^\s#][^:]*):", jobs, re.MULTILINE))  # Two-space keys.
+        self.assertEqual(ids, EVERY_JOB | {"changes", "ci-gate"})
 
     def test_each_job_asks_the_map_about_itself(self):
         text = CI_YML.read_text("utf-8")

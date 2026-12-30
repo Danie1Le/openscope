@@ -9,7 +9,6 @@ A wrong skip is worse than a wasted run, so whatever this file does not know run
 
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -81,23 +80,17 @@ def changed_files(root=ROOT):
     return [os.fsdecode(path) for path in diff.split(b"\0") if path]
 
 
-def jobs_to_run(event, files=changed_files):
-    """Pull requests use the map. Every other event runs every job: a push to main tests the
-    combination of merged pull requests, and catches what a mistake in the map let through."""
-    return jobs_for(files()) if event == "pull_request" else EVERY_JOB
+def jobs_to_run(event, base, files=changed_files):
+    """Pull requests into main use the map; everything else runs every job. Into another branch, the
+    files leave out what that branch changes, and moving the pull request to main later starts no
+    new run. A push to main tests merged pull requests together, and shows a mistake in the map."""
+    return jobs_for(files()) if event == "pull_request" and base == "main" else EVERY_JOB
 
 
-def job_ids(workflow):
-    """The ids of the jobs in a workflow's text: the keys indented by two spaces after `jobs:`."""
-    return re.findall(r"^  ([^\s#][^:]*):", workflow.partition("\njobs:\n")[2], re.MULTILINE)
-
-
-def gate_problems(needs, workflow):
+def gate_problems(needs):
     """Why the results in `needs` must block the merge, one line each; none when they allow it."""
-    jobs = [job for job in job_ids(workflow) if job != "ci-gate"]
-    problems = [f"{job}: not in the `needs` of ci-gate" for job in jobs if job not in needs]
-    if not jobs:
-        problems.append("found no jobs in ci.yml")
+    missing = sorted((EVERY_JOB | {"changes"}) - needs.keys())
+    problems = [f"{job}: not in the `needs` of ci-gate" for job in missing]
     skip = json.loads(needs.get("changes", {}).get("outputs", {}).get("skip") or "[]")
     for job, result in ((job, need["result"]) for job, need in needs.items()):
         if result == "success" or job in REPORTED_ONLY or (result == "skipped" and job in skip):
@@ -116,15 +109,14 @@ def report(text):
 
 def main(command):
     if command == "changes":
-        run = jobs_to_run(os.environ["GITHUB_EVENT_NAME"])
+        run = jobs_to_run(os.environ["GITHUB_EVENT_NAME"], os.environ.get("GITHUB_BASE_REF"))
         skip = sorted(EVERY_JOB - run)
         report(f"Run: {', '.join(sorted(run)) or 'none'}\n\nSkip: {', '.join(skip) or 'none'}")
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"skip={json.dumps(skip)}\n")
     elif command == "gate":
         needs = json.loads(os.environ["NEEDS"])
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
-        problems = gate_problems(needs, workflow)
+        problems = gate_problems(needs)
         report("\n".join(f"- {job}: {need['result']}" for job, need in needs.items()))
         verdict = "fail" if problems else "pass"
         report("\n".join([f"\nGate: {verdict}", *(f"- {problem}" for problem in problems)]))

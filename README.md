@@ -205,7 +205,7 @@ build/benchmark/bench/live_run 60   # live mode at 4 channels x 1 MS/s for 60 s 
 
 ## CI
 
-A pull request runs the jobs that its changed files need; a push to `main` runs all of them. The jobs are the format check (clang-format and ruff), GCC debug and release, clang-tidy on the Clang debug configuration, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run, the benchmarks, the Web display job, which type-checks, lints, unit-tests and builds `web/`, and the Web display e2e job, which measures the display against the release engine. GCC release and ASan + UBSan also run the pytest suite, and GCC release and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner).
+A pull request into `main` runs the jobs that its changed files need. A push to `main` and a pull request into any other branch run all of them. The jobs are the format check (clang-format and ruff), GCC debug and release, clang-tidy on the Clang debug configuration, ASan + UBSan, TSan, the coverage gate, the 60-second fuzz smoke run, the benchmarks, the Web display job, which type-checks, lints, unit-tests and builds `web/`, and the Web display e2e job, which measures the display against the release engine. GCC release and ASan + UBSan also run the pytest suite, and GCC release and TSan also run natively on arm64 (GitHub's `ubuntu-24.04-arm` runner).
 
 The map from files to jobs is `MAP` in [`.github/scripts/ci_jobs.py`](.github/scripts/ci_jobs.py). A file that is not in it, or any change under `.github/`, runs every job. A test or script that starts to read another area's files needs an entry there.
 
