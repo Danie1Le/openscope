@@ -86,18 +86,25 @@ def test_pyvisa_query_binary_values_reads_the_block_with_its_defaults(engine, sc
 
 @SOCKET_ONLY  # The client only checks what the example read.
 def test_the_pyvisa_example_in_the_scpi_reference_reads_the_longest_record(engine, scope):
-    """Runs the example as it is written, but for the port."""
-    (example,) = re.findall(r"```python\n(.*?)```", SCPI_REFERENCE.read_text("utf-8"), re.DOTALL)
-    assert example.count("::5025::") == 1
+    """Runs the example as it is written, but for the port and a last line that reads the error
+    queue of the example's own Session."""
+    section = re.search(r"^### PyVISA\n(.*?)^##", SCPI_REFERENCE.read_text("utf-8"), re.M | re.S)
+    assert section, f"no PyVISA section in {SCPI_REFERENCE}"
+    examples = re.findall(r"```python\n(.*?)```", section[1], re.S)
+    assert len(examples) == 1, f"{len(examples)} python examples in the PyVISA section, not 1"
+    example = examples[0]
+    assert example.count("::5025::") == 1, "the PyVISA example must name port 5025 once"
+    example = example.replace("::5025::", f"::{engine.port}::")
+    example += '    error = scope.query("SYST:ERR?")\n'  # Inside its `with` block.
     scope.generator(1).noise = 0.1  # Every byte value turns up in the block, `\n` included.
     scope.timeout = 30
 
     names: dict[str, Any] = {}
-    exec(example.replace("::5025::", f"::{engine.port}::"), names)
+    exec(example, names)
 
     assert len(names["volts"]) == LONGEST_RECORD
     assert tuple(names["volts"]) == scope.waveform.read().samples
-    assert scope.next_error() == NO_ERROR
+    assert parse_error_entry(names["error"].encode()) == NO_ERROR
 
 
 def test_a_large_record_transfers_whole(scope):
