@@ -4,6 +4,7 @@ import pytest
 from fake_instrument import scripted
 
 from openscope_client import NO_ERROR, ErrorEntry, OpenScope, ProtocolError, ScpiError
+from openscope_client.errors import parse_error_entry
 
 
 def test_a_rejected_command_raises_its_code_and_message(connect):
@@ -129,16 +130,59 @@ def test_more_entries_than_the_queue_holds_is_a_protocol_error_that_closes_the_c
         connected.scope.next_error()
 
 
-@pytest.mark.parametrize(
-    "send", [lambda scope: scope.write("X"), OpenScope.next_error], ids=["write", "next_error"]
-)
-def test_an_error_code_too_long_for_int_is_a_protocol_error_that_closes_the_client(connect, send):
-    connected = connect(scripted(errors=["-" + "9" * 5000 + ',"x"']))
+def test_an_entry_of_at_most_1024_bytes_is_read():
+    longest = b'-1,"' + b"a" * 1019 + b'"'
+    assert len(longest) == 1024
 
-    with pytest.raises(ProtocolError, match="unexpected reply"):
+    assert parse_error_entry(longest) == ErrorEntry(-1, "a" * 1019)
+    assert parse_error_entry(longest[:-1] + b'a"') is None
+
+
+@pytest.mark.parametrize(
+    "entry", ['-1,"' + "a" * 1020 + '"', "-" + "9" * 5000 + ',"x"'], ids=["message", "code"]
+)
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda scope: scope.write("X"),
+        lambda scope: scope.query("X?"),
+        lambda scope: scope.query("REPLIES?"),
+        OpenScope.next_error,
+    ],
+    ids=["write", "query without a reply", "query", "next_error"],
+)
+def test_an_entry_over_the_size_limit_is_a_protocol_error_that_closes_the_client(
+    connect, send, entry
+):
+    connected = connect(scripted({"REPLIES?": b"5\n"}, errors=[entry]))
+
+    with pytest.raises(ProtocolError, match="error-queue entry of at most 1024 bytes") as raised:
         send(connected.scope)
+    assert len(str(raised.value)) < 200  # The start of the entry, not all of it.
     with pytest.raises(ConnectionError, match="closed"):
         connected.scope.next_error()
+
+
+@pytest.mark.parametrize(
+    ("message", "shown"),
+    [
+        ("\x1b]0;title\x07", r"\x1b]0;title\x07"),
+        ("a\r\tb\x7f", r"a\r\tb\x7f"),
+        ("\x9b31m", r"\x9b31m"),  # A C1 control: ESC [ as one character.
+        ("\u202eabc", r"\u202eabc"),  # Shows what follows it right to left.
+        ("5 µV, 20 °C, é, 電圧, 😀", "5 µV, 20 °C, é, 電圧, 😀"),
+    ],
+    ids=["escape sequence", "white space and DEL", "C1 control", "direction override", "printable"],
+)
+def test_the_error_text_escapes_what_cannot_be_printed(connect, message, shown):
+    connected = connect(scripted(errors=[f'-1,"{message}"']))
+
+    with pytest.raises(ScpiError) as raised:
+        connected.scope.write("X")
+
+    assert str(raised.value) == f'-1,"{shown}"'
+    assert raised.value.message == message
+    assert raised.value.errors == (ErrorEntry(-1, message),)
 
 
 def test_a_line_that_is_not_ascii_is_refused_before_anything_is_sent(connect):
