@@ -238,7 +238,7 @@ Every one of the 40 results (10 measurements on 4 channels) has the same status 
 - a delay that is not finite or below 0, or a clock offset that is not finite;
 - settings read back without every channel on;
 - the wall clock moving more than 5 ms against the monotonic clock (see Clock steps below);
-- "Catch a glitch", pressed after the measurement and an `*RST`, not turning CH2 on, or not freezing a capture whose CH2 holds the whole 1.5 V, 20-sample spike. It is pressed 5 times with CH2 off and 5 times with CH2 on, each right after its own `*RST`, and 1 press of each 5 may miss. After each press CH2 is read over TCP as ASCII, every 250 ms for up to 1.5 s, and once the spike is found it is read again 100 ms later;
+- "Catch a glitch", pressed after the measurement and an `*RST`, not turning CH2 on, or not freezing a capture whose CH2 holds the whole 1.5 V, 20-sample spike. It is pressed 5 times with CH2 off and 5 times with CH2 on, each right after its own `*RST`, and 1 press of each 5 may miss. After each press CH2 is read over TCP as ASCII, every 250 ms for up to 1.5 s, and once the spike is found it is read again 100 ms later. The results list the sample where each press's spike starts, or null;
 - the engine not exiting with status 0 (a crash shows as its signal).
 
 A second test in the file, after the measurement, hides the page and checks that it asks for no waveform, stays connected and draws again once shown ([#131](https://github.com/Danie1Le/openscope/issues/131)). Headless Chromium never hides a page by itself, so the test sets `document.hidden` and sends `visibilitychange`.

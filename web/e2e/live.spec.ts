@@ -93,8 +93,10 @@ async function catchAfterReset(page: Page, tcpPort: number, ch2On: boolean) {
   const ch2 = page.getByLabel("CH2", { exact: true });
   const state = ch2On ? "ON" : "OFF";
   expect(await query(tcpPort, `*RST;:CHAN2:DISP ${state};DISP?`)).toBe(ch2On ? "1" : "0");
-  // The page learns that CH2 went off from the frame line that found no capture yet, and waits
-  // before the next one: the press comes with no line on the wire, which is what failed in #153.
+  // After the reset a frame line finds no capture yet, and the page waits 100 ms before the next.
+  // The press relies on landing inside that wait, with no line on the wire: that failed in #153.
+  // With CH2 off, the page shows it from that frame line on. With CH2 on it may show it already,
+  // so nothing here waits for the reset to be seen, and nothing checks that the press was in time.
   await expect(ch2).toBeChecked({ checked: ch2On });
   await page.getByRole("button", { name: "Catch a glitch" }).click();
   const pressed = performance.now();
@@ -199,15 +201,17 @@ test("draws live frames of every channel and measures frame rate and delay", asy
 
   // Catch a glitch (#103, ADR 0005), after the measurements so it changes none of them. Every press
   // starts from a reset, so none can pass on the CH2 state that the one before it left.
-  const catches = { ch2Off: 0, ch2On: 0 };
+  // For each press, the sample of the capture where the spike starts, or null when it shows none.
+  const spikes: Record<"ch2Off" | "ch2On", (number | null)[]> = { ch2Off: [], ch2On: [] };
   for (let press = 0; press < PRESSES; press += 1) {
-    if ((await catchAfterReset(page, tcpPort, false)) !== null) catches.ch2Off += 1;
-    if ((await catchAfterReset(page, tcpPort, true)) !== null) catches.ch2On += 1;
+    spikes.ch2Off.push(await catchAfterReset(page, tcpPort, false));
+    spikes.ch2On.push(await catchAfterReset(page, tcpPort, true));
   }
-  writeResults({ glitchPresses: PRESSES, glitchCatches: catches });
+  writeResults({ glitchSpikes: spikes });
   const enough = PRESSES - MAX_MISSES;
-  expect(catches.ch2Off, "spikes caught with CH2 off at the press").toBeGreaterThanOrEqual(enough);
-  expect(catches.ch2On, "spikes caught with CH2 on at the press").toBeGreaterThanOrEqual(enough);
+  const caught = (of: (number | null)[]) => of.filter((at) => at !== null).length;
+  expect(caught(spikes.ch2Off), "spikes caught with CH2 off").toBeGreaterThanOrEqual(enough);
+  expect(caught(spikes.ch2On), "spikes caught with CH2 on").toBeGreaterThanOrEqual(enough);
 });
 
 test("asks for no waveform while the page is hidden, stays connected, and is live again after", async ({
