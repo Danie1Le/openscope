@@ -4,6 +4,7 @@ import { ConnectionError } from "../scpi/errors";
 import { DEFAULT_ENGINE_URL as URL, NEXT_ERROR } from "../scpi/socket";
 import type { Waveform } from "../scope/frame";
 import { block, bytes, float32Bytes, PREAMBLE } from "../test/bytes";
+import { FakePage } from "../test/fakePage";
 import { type FakeWebSocket, NO_ERROR, openFake } from "../test/fakeWebSocket";
 import {
   canCatchGlitch,
@@ -91,6 +92,7 @@ let engine: Engine;
 let engines: Engine[];
 let animationFrames: ((time: number) => void)[];
 let drawn: (readonly Waveform[])[];
+let page: FakePage;
 
 /** Runs the pending animation frames, as the browser does before a repaint. */
 function animate(): void {
@@ -109,6 +111,7 @@ function display(overrides: Partial<LiveDisplayOptions> = {}): LiveDisplay {
     draw: (waveforms) => drawn.push(waveforms),
     animationFrame: (callback) => animationFrames.push(callback),
     now,
+    page,
     handshakeSamples: 4,
     retryDelayMs: 50,
     ...overrides,
@@ -129,9 +132,11 @@ beforeEach(() => {
   animationFrames = [];
   engines = [];
   drawn = [];
+  page = new FakePage();
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -369,6 +374,231 @@ describe("LiveDisplay frames", () => {
     animate();
     expect(engine.lines).toHaveLength(lines);
     expect(live.state).toMatchObject({ connection: "disconnected", message: null });
+  });
+});
+
+describe("LiveDisplay on a hidden page", () => {
+  /** The channel states without any waveform. */
+  const KEEP_ALIVE_LINE = "SYST:CLOC?;:CHAN1:DISP?;:CHAN2:DISP?;:CHAN3:DISP?;:CHAN4:DISP?";
+
+  /** The lines the engine received while `during` ran. */
+  async function linesDuring(during: () => Promise<unknown>): Promise<string[]> {
+    const before = engine.lines.length;
+    await during();
+    return engine.lines.slice(before);
+  }
+
+  it("asks for no more frames, though no animation frame ever runs to draw the last one", async () => {
+    await connected();
+    const visible = await linesDuring(() => vi.advanceTimersByTimeAsync(20 * REPLY_MS));
+    expect(visible).toHaveLength(20);
+    page.setHidden(true);
+    expect(await linesDuring(() => vi.advanceTimersByTimeAsync(20_000))).toEqual([]);
+  });
+
+  it("sends a line without waveforms every 30 s, which keeps its Session and its channel states", async () => {
+    const live = await connected();
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(REPLY_MS); // The frame line on the wire is answered.
+    engine.enabled = [false, true, false, true]; // By another Session.
+    const lines = await linesDuring(() => vi.advanceTimersByTimeAsync(90_010));
+    expect(lines).toEqual([KEEP_ALIVE_LINE, KEEP_ALIVE_LINE, KEEP_ALIVE_LINE]);
+    expect(live.state.enabled).toEqual([false, true, false, true]);
+  });
+
+  it("is never silent for two minutes when the browser runs timers once a minute", async () => {
+    await connected();
+    // Chrome's intensive throttling of a hidden page. Replies are not timers, so they still come.
+    const setTimer = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((run: () => void, ms = 0) => {
+      const wholeMinute = Math.ceil((now() + ms) / 60_000) * 60_000;
+      return setTimer(run, ms < 1000 ? ms : wholeMinute - now());
+    });
+    page.setHidden(true);
+    const arrivals: number[] = [now()];
+    for (let second = 0; second < 1800; second += 1) {
+      const lines = await linesDuring(() => vi.advanceTimersByTimeAsync(1000));
+      if (lines.length > 0) arrivals.push(now());
+    }
+    const gaps = arrivals.slice(1).map((at, index) => at - (arrivals[index] ?? NaN));
+    expect(gaps.length).toBeGreaterThan(0);
+    expect(Math.max(...gaps, now() - (arrivals.at(-1) ?? NaN))).toBeLessThan(120_000);
+  });
+
+  it("draws neither a keep-alive nor a frame from before it was hidden, whose delay would be the hidden time", async () => {
+    const live = await connected();
+    for (let frame = 0; frame < 5; frame += 1) {
+      await vi.advanceTimersByTimeAsync(16);
+      animate();
+    }
+    const before = live.metrics();
+    await vi.advanceTimersByTimeAsync(5); // A frame waits to be drawn, and one is on the wire.
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(40_000); // One keep-alive.
+    animate(); // Some browsers still run a few.
+    page.setHidden(false);
+    animate(); // Before the fresh frame's answer.
+    expect(live.metrics().frames).toBe(before.frames);
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    animate();
+    expect(live.metrics().frames).toBe(before.frames + 1);
+    expect(drawn.at(-1)).toHaveLength(1);
+    expect(live.metrics().delayMs?.max).toBe(before.delayMs?.max);
+  });
+
+  it("drops a frame it asked for before it was hidden that only comes once it is shown again", async () => {
+    const live = await connected();
+    engine.replyMs = 5000; // As when the browser freezes the page or the computer sleeps.
+    await vi.advanceTimersByTimeAsync(REPLY_MS); // The first frame comes; the next takes 5 s.
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    page.setHidden(false);
+    engine.replyMs = REPLY_MS;
+    await vi.advanceTimersByTimeAsync(2000);
+    animate();
+    expect(live.metrics()).toMatchObject({ frames: 0, delayMs: null });
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    animate();
+    expect(live.metrics().frames).toBe(1);
+    expect(live.metrics().delayMs?.max).toBeLessThan(2);
+  });
+
+  it("reads 0 fps while hidden, and the visible rate again from the second frame on return", async () => {
+    const live = await connected();
+    const drawFrames = async (count: number) => {
+      for (let frame = 0; frame < count; frame += 1) {
+        await vi.advanceTimersByTimeAsync(16);
+        animate();
+      }
+    };
+    await drawFrames(5);
+    page.setHidden(true);
+    expect(live.metrics().framesPerSecond).toBe(0);
+    await vi.advanceTimersByTimeAsync(4000);
+    page.setHidden(false);
+    await drawFrames(1);
+    expect(live.metrics().framesPerSecond).toBe(0); // One frame has no rate yet: not 0.25.
+    await drawFrames(1);
+    expect(live.metrics().framesPerSecond).toBeCloseTo(1000 / 16, 6);
+  });
+
+  it("keeps showing a frame line's error, which a line without waveforms says nothing about", async () => {
+    const live = await connected();
+    engine.frameErrors = ['-221,"Settings conflict"'];
+    await vi.advanceTimersByTimeAsync(3 * REPLY_MS);
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(engine.lines.at(-1)).toBe(KEEP_ALIVE_LINE);
+    expect(live.state.frameError).toBe('-221,"Settings conflict"');
+  });
+
+  it("connects while hidden without reading a waveform, and draws once shown", async () => {
+    page.hidden = true;
+    const live = await connected();
+    expect(live.state.connection).toBe("connected");
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(engine.lines.filter((line) => line.includes("DATA?"))).toEqual([]);
+    expect(live.state.enabled).toEqual([true, false, false, false]);
+    page.setHidden(false);
+    await vi.advanceTimersByTimeAsync(REPLY_MS);
+    animate();
+    expect(drawn).toHaveLength(1);
+    expect(live.metrics().delayMs?.max).toBeLessThan(2);
+  });
+
+  it("runs commands at once", async () => {
+    const live = await connected();
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    const lines = await linesDuring(async () => {
+      void live.stop();
+      await vi.advanceTimersByTimeAsync(REPLY_MS);
+    });
+    expect(lines).toEqual(["STOP"]);
+  });
+
+  it("stops waiting and watching the page when it disconnects", async () => {
+    const watch = vi.spyOn(page, "addEventListener");
+    const live = await connected();
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.getTimerCount()).toBe(1); // The keep-alive's.
+    const unwatch = vi.spyOn(page, "removeEventListener");
+    live.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+    // The same function: removing any other one leaves the page holding this display.
+    expect(watch).toHaveBeenCalledTimes(1);
+    expect(unwatch).toHaveBeenLastCalledWith("visibilitychange", watch.mock.calls[0]?.[1]);
+  });
+
+  it("shows why the engine closed the connection, and connects again, all while hidden", async () => {
+    const live = await connected();
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    engine.socket.drop(1001, "going away");
+    expect(live.state).toMatchObject({ connection: "disconnected" });
+    expect(live.state.message).toContain("going away");
+    const reconnecting = live.connect(URL);
+    await vi.advanceTimersByTimeAsync(4 * REPLY_MS);
+    await reconnecting;
+    expect(live.state.connection).toBe("connected");
+    const [first, second] = engines;
+    const old = first?.lines.length;
+    page.setHidden(false);
+    await vi.advanceTimersByTimeAsync(10 * REPLY_MS);
+    animate();
+    expect(drawn).toHaveLength(1);
+    expect(first?.lines).toHaveLength(old ?? NaN);
+    // One frame loop: the handshake's 4 lines, then a frame line each reply.
+    expect(second?.lines).toHaveLength(4 + 11);
+  });
+
+  it.each([
+    { after: 0, when: "before the Single goes out" },
+    { after: 3, when: "between the Single and the glitch" },
+  ])(
+    "finishes a catch hidden and shown again $when, with no line of its own in between",
+    async ({ after }) => {
+      const live = await connected();
+      await vi.advanceTimersByTimeAsync(5 * REPLY_MS);
+      const lines = await linesDuring(async () => {
+        const catching = live.catchGlitch();
+        await vi.advanceTimersByTimeAsync(after);
+        page.setHidden(true);
+        await vi.advanceTimersByTimeAsync(1);
+        page.setHidden(false);
+        await vi.advanceTimersByTimeAsync(20);
+        await catching;
+      });
+      expect(lines.slice(0, 2)).toEqual(["CHAN2:DISP ON;:SING", "SOUR2:FAUL GLIT,1.5,20"]);
+      expect(lines[2]).toContain("DATA?");
+    },
+  );
+
+  it("sends no keep-alive between a catch's Single and its glitch, however late its timer runs", async () => {
+    const live = await connected();
+    await vi.advanceTimersByTimeAsync(5 * REPLY_MS);
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(29_998); // The keep-alive comes due within the 5 ms.
+    const lines = await linesDuring(async () => {
+      const catching = live.catchGlitch();
+      await vi.advanceTimersByTimeAsync(20);
+      await catching;
+    });
+    expect(lines).toEqual(["CHAN2:DISP ON;:SING", "SOUR2:FAUL GLIT,1.5,20", KEEP_ALIVE_LINE]);
+  });
+
+  it("asks for one fresh frame the moment it is shown, then reads as before", async () => {
+    await connected();
+    await vi.advanceTimersByTimeAsync(5 * REPLY_MS);
+    page.setHidden(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    const atOnce = await linesDuring(async () => {
+      page.setHidden(false);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(atOnce).toEqual([expect.stringContaining(":WAV:FORM REAL;SOUR CHAN1;PRE?;DATA?")]);
+    expect(await linesDuring(() => vi.advanceTimersByTimeAsync(20 * REPLY_MS))).toHaveLength(20);
   });
 });
 
