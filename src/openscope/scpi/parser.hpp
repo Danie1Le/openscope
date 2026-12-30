@@ -46,8 +46,8 @@ struct ParsedCommand {
 };
 
 /// Splits one line (terminator already stripped) into its commands, or returns nullopt when the
-/// line breaks the grammar (written out at the top of parser.cpp). An empty or blank line has no
-/// commands.
+/// line breaks the grammar (written out at the top of parser.cpp), as a `\n` anywhere in it does.
+/// An empty or blank line has no commands.
 std::optional<std::vector<ParsedCommand>> parse_line(std::string_view line);
 
 }  // namespace openscope::scpi

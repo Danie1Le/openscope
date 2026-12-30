@@ -14,6 +14,8 @@
 
 // The grammar, after IEEE 488.2 and SCPI-99:
 //
+// No line holds a "\n", which ends one (parse_line).
+//
 //   line      = ws* [ command { ws* ";" ws* command } ] ws*
 //   command   = header [ ws+ parameter { ws* "," ws* parameter } ]
 //   header    = "*" mnemonic [ "?" ]
@@ -25,9 +27,9 @@
 //   string    = '"' { byte other than '"' | '""' } '"' | "'" { byte other than "'" | "''" } "'"
 //   radix     = "#" ( ( "H" | "h" ) hex-digit+ | ( "Q" | "q" ) octal-digit+ | ( "B" | "b" ) bit+ )
 //   block     = "#" nonzero-digit length bytes    the first digit says how many digits `length`
-//                                                 has; then exactly `length` bytes of any value
+//                                                 has; then exactly `length` bytes
 //             | "#0" bytes                        the rest of the line
-//   ws        = any byte from 0x00 to 0x20 except "\n"   (IEEE 488.2 7.4.1.2 white space)
+//   ws        = any byte from 0x00 to 0x20   (IEEE 488.2 7.4.1.2 white space, "\n" aside)
 //
 // No OpenScope command takes a string, radix number or block, so they are parsed only for their
 // extent, and the command reports -104 "Data type error" rather than a syntax error.
@@ -39,10 +41,7 @@ using ascii::is_digit;
 using ascii::is_letter;
 using ascii::to_upper;
 
-bool is_space(char c) {
-  const auto byte = static_cast<unsigned char>(c);
-  return byte <= 0x20 && c != '\n';
-}
+bool is_space(char c) { return static_cast<unsigned char>(c) <= 0x20; }
 bool is_mnemonic_char(char c) { return is_letter(c) || is_digit(c) || c == '_'; }
 
 /// A read position in one line.
@@ -291,6 +290,11 @@ std::optional<ParsedCommand> scan_command(Scanner& scanner) {
 }  // namespace
 
 std::optional<std::vector<ParsedCommand>> parse_line(std::string_view line) {
+  // Checked before anything is scanned, so strings and blocks, whose bytes are skipped unread,
+  // cannot hold one either (#132).
+  if (line.find('\n') != std::string_view::npos) {
+    return std::nullopt;
+  }
   Scanner scanner{line};
   std::vector<ParsedCommand> commands;
   scanner.skip_space();
