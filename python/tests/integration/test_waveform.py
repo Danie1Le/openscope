@@ -2,10 +2,13 @@
 form, and PyVISA's own block reader (docs/scpi-reference.md, Waveform transfer)."""
 
 import array
+import re
+from pathlib import Path
+from typing import Any
 
 import pytest
 import pyvisa
-from engine_helpers import LONGEST_RECORD, RECORD_LENGTH, read_channel, take_capture
+from engine_helpers import LONGEST_RECORD, RECORD_LENGTH, SOCKET_ONLY, read_channel, take_capture
 
 from openscope_client import NO_ERROR, Function, Preamble, WaveformFormat
 from openscope_client.errors import parse_error_entry
@@ -13,6 +16,8 @@ from openscope_client.errors import parse_error_entry
 #: The time-zero sample for the `*RST` 50% trigger position: round(0.5 x 9999), half away from
 #: zero.
 TIME_ZERO = 5000
+
+SCPI_REFERENCE = Path(__file__).parents[3] / "docs" / "scpi-reference.md"
 
 
 def take_square_wave(scope):
@@ -77,6 +82,29 @@ def test_pyvisa_query_binary_values_reads_the_block_with_its_defaults(engine, sc
         assert parse_error_entry(resource.query("SYST:ERR?").encode()) == NO_ERROR
 
     assert tuple(values) == expected
+
+
+@SOCKET_ONLY  # The client only checks what the example read.
+def test_the_pyvisa_example_in_the_scpi_reference_reads_the_longest_record(engine, scope):
+    """Runs the example as it is written, but for the port and a last line that reads the error
+    queue of the example's own Session."""
+    section = re.search(r"^### PyVISA\n(.*?)^##", SCPI_REFERENCE.read_text("utf-8"), re.M | re.S)
+    assert section, f"no PyVISA section in {SCPI_REFERENCE}"
+    examples = re.findall(r"```python\n(.*?)```", section[1], re.S)
+    assert len(examples) == 1, f"{len(examples)} python examples in the PyVISA section, not 1"
+    example = examples[0]
+    assert example.count("::5025::") == 1, "the PyVISA example must name port 5025 once"
+    example = example.replace("::5025::", f"::{engine.port}::")
+    example += '    error = scope.query("SYST:ERR?")\n'  # Inside its `with` block.
+    scope.generator(1).noise = 0.1  # Every byte value turns up in the block, `\n` included.
+    scope.timeout = 30
+
+    names: dict[str, Any] = {}
+    exec(example, names)
+
+    assert len(names["volts"]) == LONGEST_RECORD
+    assert tuple(names["volts"]) == scope.waveform.read().samples
+    assert parse_error_entry(names["error"].encode()) == NO_ERROR
 
 
 def test_a_large_record_transfers_whole(scope):
