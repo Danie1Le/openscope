@@ -180,6 +180,82 @@ INSTANTIATE_TEST_SUITE_P(
         // Far longer than any buffer the server keeps, with a NUL and bytes over 0x7F in it.
         OversizedLine{"*IDN?\0\xff\x80"sv, std::size_t{1} << 20, "\n"}));
 
+// HTTP sent to the SCPI port (#129).
+class HttpOnScpiPortTest : public ScpiServerTest {
+ protected:
+  /// What follows the request line when a web page submits a form: headers, then a body it chose,
+  /// here lines that would set Generator 1's frequency and reply.
+  static constexpr std::string_view kFormSubmission =
+      "Host: 127.0.0.1:5025\r\nContent-Type: text/plain\r\n\r\nSOUR1:FREQ 4321\r\nSOUR1:FREQ?\r\n";
+
+  /// Sends each of `opening` in its own write, the last with kFormSubmission behind it, and expects
+  /// the connection closed with nothing of the form run.
+  void expect_refused(const std::vector<std::string>& opening) {
+    ASSERT_EQ(Client(port()).query("SOUR1:FREQ 2000;FREQ?"), "2000");
+    Client browser(port());
+
+    for (std::size_t i = 0; i + 1 < opening.size(); ++i) {
+      browser.send(opening[i]);
+    }
+    browser.send(opening.back() + std::string(kFormSubmission));
+
+    EXPECT_TRUE(browser.closed_by_server());
+    EXPECT_EQ(Client(port()).query("SOUR1:FREQ?"), "2000");
+  }
+};
+
+// What a client sends up to the end of its request line, as views: see OversizedLine.
+class HttpRequestLineTest : public HttpOnScpiPortTest,
+                            public testing::WithParamInterface<std::string_view> {};
+
+TEST_P(HttpRequestLineTest, ClosesTheConnectionAndRunsNothingAfterIt) {
+  expect_refused({std::string(GetParam())});
+}
+
+INSTANTIATE_TEST_SUITE_P(Openings, HttpRequestLineTest,
+                         testing::Values("POST / HTTP/1.1\r\n"sv, "GET /page?a=1 HTTP/1.1\n"sv,
+                                         // A script may choose the method: any HTTP token.
+                                         "*x-1' / HTTP/1.1\r\n"sv,
+                                         // Behind an empty line, and behind SCPI.
+                                         "\r\nPOST / HTTP/1.1\r\n"sv,
+                                         "*IDN?\nPOST / HTTP/1.1\r\n"sv));
+
+// The line is kept only up to the limit, so its ` HTTP/1.1` is never seen.
+TEST_F(HttpOnScpiPortTest, ClosesTheConnectionOnARequestLineOverTheLineLimit) {
+  expect_refused({"POST /" + std::string(2 * Instrument::kMaxLineLength, 'a') + " HTTP/1.1\r\n"});
+}
+
+TEST_F(HttpOnScpiPortTest, ClosesTheConnectionOnARequestLineSplitAcrossWrites) {
+  expect_refused({"PO", "ST ", "/ HTTP/1.1\r\n"});
+}
+
+TEST_F(HttpOnScpiPortTest, IsLoggedAsARefusalOnceTheSocketIsClosed) {
+  Client browser(port());
+  browser.send("POST / HTTP/1.1\r\n");
+
+  const std::vector<nlohmann::json> events = server->events_once_logged("refuse");
+
+  const nlohmann::json refuse = first_event(events, "refuse");
+  EXPECT_EQ(refuse["reason"], "HTTP request");
+  EXPECT_EQ(refuse["peer"], first_event(events, "connect")["peer"]);
+  // The Session it had opened ends too.
+  EXPECT_EQ(first_event(events, "disconnect")["reason"], "HTTP request");
+  EXPECT_THAT(server->events_logged_while_socket_open(), testing::IsEmpty());
+}
+
+// Lines that hold parts of an HTTP request but are not one: each is SCPI or an ordinary error, and
+// the connection carries on.
+TEST_F(HttpOnScpiPortTest, LinesThatOnlyResembleHttpKeepTheConnection) {
+  Client client(port());
+
+  for (const std::string_view line :
+       {"SOUR1:FREQ \"POST / HTTP/1.1\""sv, "RUN\t\"POST / HTTP/1.1\""sv, "RUN\t'a /b'"sv,
+        "SOUR1:FREQ 'Host: localhost'"sv, "Host: localhost"sv, "HTTP/1.1"sv, "SOUR1:FREQ /2"sv}) {
+    client.send(line);
+    EXPECT_THAT(client.query("\n*CLS;*IDN?"), idn_reply()) << line;
+  }
+}
+
 TEST_F(ScpiServerTest, RefusesAConnectionBeyondTheClientLimit) {
   std::vector<std::unique_ptr<Client>> clients = test::all_admitted<Client>(port());
 
