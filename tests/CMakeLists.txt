@@ -22,10 +22,10 @@ target_compile_definitions(openscope_tests
 
 # ctest runs tests in parallel (the presets' `jobs`). These suites depend on the wall clock, so each
 # of their tests runs with no other beside it: live mode must keep up with real time, and the timer,
-# connection and server tests act within idle timeouts as short as 50 ms. Add a suite here when a
-# busy machine could make it fail.
+# connection and server tests act within idle timeouts as short as 50 ms, and an UntriggeredDcFixture
+# test must send its line within 50 ms. Add a suite here when a busy machine could make it fail.
 set(real_time_suites LivePipelineTest */LiveLongestRecordTest IdleTimerTest ConnectionTest
-  ScpiServerTest WebSocketServerTest */ClosingHandshakeTest)
+  ScpiServerTest WebSocketServerTest */ClosingHandshakeTest UntriggeredDcFixture)
 list(TRANSFORM real_time_suites APPEND ".*")
 list(JOIN real_time_suites ":" real_time_tests)
 gtest_discover_tests(openscope_tests TEST_FILTER "${real_time_tests}" PROPERTIES RUN_SERIAL TRUE)
