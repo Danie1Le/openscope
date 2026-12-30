@@ -64,6 +64,12 @@ class Connection : public std::enable_shared_from_this<Connection> {
   /// Whether the socket is closed, so the connection no longer counts toward the client limit.
   [[nodiscard]] bool closed() const { return state_ == State::kClosed; }
 
+  /// Whether the client has run a line, whatever it was: true from the moment its first one starts,
+  /// before it replies. Until then the server may close the connection to make room for a new
+  /// client. A finished WebSocket upgrade does not count: like an open TCP connection, it has not
+  /// used the instrument yet.
+  [[nodiscard]] bool has_run_line() const { return has_run_line_; }
+
  protected:
   /// A connection to the client at `peer`, served on `io`, the socket's executor.
   Connection(const ConnectionContext& context, boost::asio::any_io_executor io, std::string peer);
@@ -125,6 +131,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
   /// The client's Session, once opened.
   std::unique_ptr<SessionLink> link_;
   State state_ = State::kOpen;
+  bool has_run_line_ = false;
 };
 
 }  // namespace openscope

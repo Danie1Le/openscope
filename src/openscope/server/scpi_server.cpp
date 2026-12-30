@@ -120,6 +120,16 @@ void ScpiServer::accept() {
   });
 }
 
+std::shared_ptr<Connection> ScpiServer::oldest_without_a_line() const {
+  for (const std::weak_ptr<Connection>& connection : connections_) {
+    std::shared_ptr<Connection> open = connection.lock();
+    if (open != nullptr && !open->has_run_line()) {
+      return open;
+    }
+  }
+  return nullptr;
+}
+
 void ScpiServer::admit(tcp::socket socket) {
   std::erase_if(connections_, [](const std::weak_ptr<Connection>& connection) {
     const std::shared_ptr<Connection> open = connection.lock();
@@ -132,10 +142,15 @@ void ScpiServer::admit(tcp::socket socket) {
   }
   std::string peer = describe(endpoint);
   if (connections_.size() >= kMaxClients) {
-    std::ignore = socket.close(error);
-    // Logged once the socket is closed, as `disconnect` is (#72): the client may act on the event.
-    log_refusal(*context_.log, peer, "too many clients");
-    return;
+    const std::shared_ptr<Connection> unused = oldest_without_a_line();
+    if (unused == nullptr) {
+      std::ignore = socket.close(error);
+      // Logged once the socket is closed, as `disconnect` is (#72): the client may act on the
+      // event.
+      log_refusal(*context_.log, peer, "too many clients");
+      return;
+    }
+    unused->close("made room for a new client");
   }
   std::shared_ptr<Connection> connection;
   if (transport_ == Transport::kWebSocket) {

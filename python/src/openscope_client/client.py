@@ -394,9 +394,9 @@ class OpenScope:
         """Connects through PyVISA (the `visa` extra). `visa_library` picks the VISA library as
         pyvisa.ResourceManager does: `@py` is pyvisa-py; empty is PyVISA's default.
 
-        pyvisa-py does not report a connection the instrument closes (the 9th client, or an idle
-        timeout): a read then raises TimeoutError once `timeout` has passed, where the raw socket
-        raises ConnectionError at once."""
+        pyvisa-py does not report a connection the instrument closes (at the client limit, or
+        after an idle timeout): a read then raises TimeoutError once `timeout` has passed, where
+        the raw socket raises ConnectionError at once."""
         from openscope_client.visa import VisaStream  # noqa: PLC0415 (an optional dependency)
 
         return cls(VisaStream(resource_name, timeout, visa_library))

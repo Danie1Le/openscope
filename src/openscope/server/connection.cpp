@@ -39,6 +39,7 @@ void Connection::arm_idle_timer(std::string reason) {
 }
 
 void Connection::run_line(std::string line) {
+  has_run_line_ = true;
   // A Session waiting for a reply is not idle, however long it waits.
   idle_timer_.pause();
   // The handler keeps the connection alive while the line runs, even with no I/O pending (a full

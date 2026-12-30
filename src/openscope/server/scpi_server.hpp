@@ -26,13 +26,14 @@ namespace openscope {
 /// lines run in the order they arrive, each only once the one before has replied.
 ///
 /// Limits keep one client from starving the rest: at most kMaxClients connections per server (so
-/// per transport), a further one closed as soon as it is accepted; a connection that goes
-/// ServerOptions::idle_timeout without a command or a reply is closed, also when it never reads the
-/// reply being written, but not while the Instrument has not replied yet (a line held by `*OPC?`
-/// waits for as long as the Single takes). A client that disconnects ends its Session at once,
-/// dropping any line it has waiting; so does one whose host vanishes (loses power or network,
-/// sending no FIN or RST), once TCP keepalive gives up on it. Connects, refusals, disconnects and
-/// errors go to the JsonLog.
+/// per transport). A further one takes the place of the oldest that has never run a line, so
+/// connections that only stay open keep no client out; when every one has run a line, the new one
+/// is closed as soon as it is accepted. A connection that goes ServerOptions::idle_timeout without
+/// a command or a reply is closed, also when it never reads the reply being written, but not while
+/// the Instrument has not replied yet (a line held by `*OPC?` waits for as long as the Single
+/// takes). A client that disconnects ends its Session at once, dropping any line it has waiting; so
+/// does one whose host vanishes (loses power or network, sending no FIN or RST), once TCP keepalive
+/// gives up on it. Connects, refusals, disconnects and errors go to the JsonLog.
 ///
 /// shortcut: clients can hold all kMaxClients slots on purpose (connections that keep sending
 /// commands, or that wait on a Single that never ends: Normal mode, no trigger); new connections,
@@ -95,9 +96,11 @@ class ScpiServer {
 
   /// Accepts the next connection; after a failure, tries again after kAcceptRetryDelay.
   void accept();
-  /// Serves `socket` over the server's transport, or closes it when kMaxClients connections are
-  /// open already.
+  /// Serves `socket` over the server's transport. When kMaxClients connections are open already,
+  /// closes the oldest that has never run a line to make room, or `socket` if there is none.
   void admit(boost::asio::ip::tcp::socket socket);
+  /// The oldest open connection that has never run a line; null if every one has.
+  [[nodiscard]] std::shared_ptr<Connection> oldest_without_a_line() const;
 
   boost::asio::ip::tcp::acceptor acceptor_;
   boost::asio::steady_timer accept_retry_;
@@ -109,7 +112,7 @@ class ScpiServer {
   Transport transport_;
   /// The origins a WebSocket upgrade may come from (ServerOptions::allowed_origins).
   std::vector<std::string> allowed_origins_;
-  /// The connections accepted; closed ones are pruned when the next one arrives.
+  /// The connections accepted, oldest first; closed ones are pruned when the next one arrives.
   std::vector<std::weak_ptr<Connection>> connections_;
 };
 

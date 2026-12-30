@@ -107,6 +107,8 @@ OpenScope,OS-4,000001,0.1.0
 
 [`docs/scpi-reference.md`](docs/scpi-reference.md) lists the commands and the connection rules: one Session per connection, 4 KB lines, 64 MiB replies and 8 clients per transport, and how the WebSocket server frames lines and replies and checks the `Origin`.
 
+The engine keeps each reply in memory until the client has read it, one per connection. Together, replies that nobody reads can hold up to 512 MiB per transport (8 clients x 64 MiB), so 1 GiB with `--ws-port`, until the idle timeout closes those connections. Building a reply takes more memory on top.
+
 ## Python client
 
 `python/` holds `openscope-client`, a Python 3.12+ package with typed methods for the SCPI commands. It talks to the engine over a raw TCP socket (standard library only) or through PyVISA (the `visa` extra), with the same API either way. After every line it reads the Session's error queue. If the line queued errors, it raises `ScpiError` with the SCPI code and message.
