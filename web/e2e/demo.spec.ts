@@ -61,6 +61,15 @@ async function expectBannerShown(page: Page): Promise<void> {
   await expect(banner).toBeInViewport();
 }
 
+/** The page is no wider than its window. */
+async function expectNoSidewaysScroll(page: Page): Promise<void> {
+  const { scrollWidth, clientWidth } = await page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    return { scrollWidth, clientWidth };
+  });
+  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+}
+
 test("runs the Simulated engine in the page, with no network connection", async ({
   page,
   baseURL,
@@ -152,11 +161,7 @@ test("says it is a demo and where the real results are, and fits the screen", as
   await expect(engine).toHaveValue("demo: simulated engine");
   await expect(engine).not.toBeEditable();
 
-  const { scrollWidth, clientWidth } = await page.evaluate(() => {
-    const { scrollWidth, clientWidth } = document.documentElement;
-    return { scrollWidth, clientWidth };
-  });
-  expect(scrollWidth, "no horizontal scroll").toBeLessThanOrEqual(clientWidth);
+  await expectNoSidewaysScroll(page);
 
   // Still shown after the page is used: scrolled to the bottom and back (the phone scrolls).
   await page.evaluate(() => {
@@ -164,4 +169,11 @@ test("says it is a demo and where the real results are, and fits the screen", as
   });
   await expect(banner).toBeVisible();
   await expectBannerShown(page);
+
+  // A phone held sideways: the screen keeps a readable size and the page scrolls down instead.
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect
+    .poll(async () => (await page.getByTestId("screen").boundingBox())?.width)
+    .toBeGreaterThanOrEqual(320);
+  await expectNoSidewaysScroll(page);
 });
