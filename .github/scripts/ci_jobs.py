@@ -25,7 +25,6 @@ ENGINE_JOBS = {"build-test", "engine-pytest", "clang-tidy", "fuzz", "benchmark",
 MAP = {
     "README.md": set(),
     "GLOSSARY.md": set(),
-    "CLAUDE.md": set(),
     "LICENSE": set(),
     "docs/": set(),
     "docs/scpi-reference.md": {"engine-pytest"},  # test_waveform.py runs its PyVISA example (#133).

@@ -17,7 +17,6 @@ class JobsForTest(unittest.TestCase):
         cases = {
             "README.md": set(),
             "GLOSSARY.md": set(),
-            "CLAUDE.md": set(),
             "LICENSE": set(),
             "docs/benchmarks.md": set(),
             "docs/adr/0001-ui-speaks-scpi-over-websocket.md": set(),
