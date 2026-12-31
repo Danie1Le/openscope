@@ -4,7 +4,7 @@ import re
 import unittest
 from pathlib import Path
 
-WORKFLOWS = sorted((Path(__file__).resolve().parents[1] / "workflows").glob("*.yml"))
+WORKFLOWS = sorted((Path(__file__).resolve().parents[1] / "workflows").glob("*.y*ml"))
 
 
 def split(workflow):
@@ -28,7 +28,7 @@ class WritePermissionTest(unittest.TestCase):
             f"{workflow.name} {job}": body
             for workflow in WORKFLOWS
             for job, body in split(workflow)[1].items()
-            if re.search(r": write(-all)?\b", body)
+            if re.search(r": *['\"]?write(-all)?\b", body)
         }
         self.assertEqual(set(writers), {"pages.yml deploy"})
         body = writers["pages.yml deploy"]
