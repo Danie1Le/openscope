@@ -17,8 +17,10 @@ class JsonLog {
   explicit JsonLog(std::ostream& out) : out_(&out) {}
 
   /// Writes one line for `event` with `fields`, an object whose members follow `time` and `event`,
-  /// and flushes it, so the line is out before anything that happens next. Text that is not valid
-  /// UTF-8 is written with U+FFFD in place of the bad bytes rather than failing.
+  /// and flushes it, so the line is out before anything that happens next. The line is printable
+  /// ASCII: every other character is written as a `\uXXXX` escape, so text from a client cannot
+  /// control the terminal the log is read on. Text that is not valid UTF-8 is written with U+FFFD
+  /// in place of the bad bytes rather than failing.
   void write(std::string_view event,
              const nlohmann::ordered_json& fields = nlohmann::ordered_json::object());
 
