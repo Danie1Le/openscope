@@ -213,6 +213,8 @@ The map from files to jobs is `MAP` in [`.github/scripts/ci_jobs.py`](.github/sc
 
 The `ci-gate` job is the one check meant to be required on `main`. It fails when any job failed or was cancelled, or was skipped although the map runs it. The benchmarks are only reported and never block a merge.
 
+The **Release build** workflow is started by hand. It builds the engine for x86-64 and arm64 with GCC's libraries linked in, packs it with [`packaging/package.sh`](packaging/package.sh), and tests the packed engine in clean Ubuntu 24.04 and Debian 13 containers and with the pytest suite. The archives and their `SHA256SUMS` are in the run's `release-files` artifact. It only builds: tagging and publishing a release is done by hand.
+
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
