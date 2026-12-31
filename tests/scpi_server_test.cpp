@@ -289,6 +289,118 @@ TEST_F(ScpiServerTest, RefusesAConnectionBeyondTheClientLimit) {
   EXPECT_THAT(test::admitted<Client>(port())->query("*IDN?"), idn_reply());
 }
 
+// Two binary messages with a line end inside them. The first has one; the second has three, and the
+// last line they end is text by chance: `$n`.
+constexpr std::string_view kBinary =
+    "\x00\x64\x00\x01\x00\x50\x21\x12\xa4\x42\x4a\x6d\x5a\x38\x35\x54\x68\x54\x5a\x2f\x4d\x78"
+    "\x00\x06\x00\x0a\x52\x55\x4e\x31\x78\x3a\x77\x34\x45\x6b\x00\x00\xc0\x57\x00\x04\x00\x00"
+    "\x03\xe7\x80\x2a\x00\x08\x82\xaa\x77\x9d\x5f\x1a\x06\x36\x00\x25\x00\x00\x00\x24\x00\x04"
+    "\x50\x00\x1e\xff\x00\x08\x00\x14\x7b\x1a\xea\x6c\x79\xaf\xfd\x74\x9f\x8d\x24\x0f\xf4\x59"
+    "\xcc\x7c\xbb\x24\x15\x24\x80\x28\x00\x04\x1f\x3f\x27\x90"sv;
+constexpr std::string_view kBinaryWithATextLine =
+    "\x00\x64\x00\x01\x00\x50\x21\x12\xa4\x42\x49\x52\x6b\x32\x78\x45\x78\x72\x51\x46\x6a\x4a"
+    "\x00\x06\x00\x0a\x52\x55\x4e\x31\x78\x3a\x75\x78\x76\x32\x00\x00\xc0\x57\x00\x04\x00\x00"
+    "\x03\xe7\x80\x2a\x00\x08\xc1\x47\x24\x64\xcb\xc5\x82\xfb\x00\x25\x00\x00\x00\x24\x00\x04"
+    "\x50\x00\x1e\xff\x00\x08\x00\x14\xef\xb0\x7b\x73\x20\x9a\x05\x9e\x48\x85\x6c\x7f\x54\x3a"
+    "\x1f\xe9\x55\xaa\xbc\x0b\x80\x28\x00\x04\x0a\x24\x6e\x0a"sv;
+
+// What each of the connections that hold every slot has sent: nothing, bytes that are no line,
+// empty lines, or a first line that is not text.
+class SlotsNotInUseTest : public ScpiServerTest,
+                          public testing::WithParamInterface<std::string_view> {};
+
+TEST_P(SlotsNotInUseTest, DoNotKeepANewClientOut) {
+  const std::vector<std::unique_ptr<Client>> silent = test::all_connected(port(), GetParam());
+
+  Client client(port());
+
+  EXPECT_THAT(client.query("*IDN?"), idn_reply());
+}
+
+INSTANTIATE_TEST_SUITE_P(Sent, SlotsNotInUseTest,
+                         testing::Values(""sv, "*IDN?"sv, "\x00\xff\x80*IDN?"sv, "\n\r\n"sv,
+                                         kBinary, kBinaryWithATextLine));
+
+TEST_F(ScpiServerTest, ATextLineAfterAFirstLineThatIsNotTextDoesNotKeepTheSlot) {
+  const std::vector<std::unique_ptr<Client>> clients =
+      test::all_answering(port(), kBinaryWithATextLine);
+
+  Client ninth(port());
+
+  EXPECT_THAT(ninth.query("*IDN?"), idn_reply());
+  EXPECT_TRUE(clients.front()->closed_by_server());
+}
+
+// What each client sends before `*IDN?`: a first line of text with a SCPI error, empty lines, or a
+// first line of text and then one that is not.
+class SlotsInUseTest : public ScpiServerTest,
+                       public testing::WithParamInterface<std::string_view> {};
+
+TEST_P(SlotsInUseTest, AreKeptWhenANewClientConnects) {
+  const std::vector<std::unique_ptr<Client>> clients = test::all_answering(port(), GetParam());
+
+  Client ninth(port());
+
+  EXPECT_TRUE(ninth.closed_by_server());
+  EXPECT_THAT(clients.front()->query("*IDN?"), idn_reply());
+}
+
+INSTANTIATE_TEST_SUITE_P(Sent, SlotsInUseTest,
+                         testing::Values("NO:SUCH:COMMAND\n"sv, "\n\r\n"sv, "*CLS\n\x01\n"sv));
+
+TEST_F(ScpiServerTest, MakesRoomByClosingTheOldestConnectionThatHasRunNoLine) {
+  const std::vector<std::unique_ptr<Client>> silent = test::all_connected(port());
+
+  Client ninth(port());
+  ASSERT_THAT(ninth.query("*IDN?"), idn_reply());
+  Client tenth(port());
+  ASSERT_THAT(tenth.query("*IDN?"), idn_reply());
+
+  EXPECT_EQ(test::peers_of(events_named(server->events(), "disconnect")),
+            (std::vector{silent[0]->peer(), silent[1]->peer()}));
+  EXPECT_TRUE(silent[0]->closed_by_server());
+  EXPECT_THAT(silent[2]->query("*IDN?"), idn_reply());
+}
+
+// The two oldest have run a line; the second still waits for its reply, and a line counts from when
+// it starts.
+TEST_F(ScpiServerTest, NeverClosesAConnectionThatHasRunALineToMakeRoom) {
+  const std::unique_ptr<Client> used = test::admitted<Client>(port());
+  Client waiting(port());
+  waiting.send("SING;*OPC?\n");
+  ASSERT_EQ(waiting.read_line(kQuiet), std::nullopt);
+  std::vector<std::unique_ptr<Client>> silent;
+  while (silent.size() < ScpiServer::kMaxClients - 2) {
+    silent.push_back(std::make_unique<Client>(port()));
+  }
+
+  Client ninth(port());
+  ASSERT_THAT(ninth.query("*IDN?"), idn_reply());
+
+  EXPECT_EQ(test::peers_of(events_named(server->events(), "disconnect")),
+            std::vector{silent.front()->peer()});
+  EXPECT_EQ(used->query("STOP;*OPC?"), "1");  // Ends the Single the other waits on.
+  EXPECT_EQ(waiting.read_line(), "1");
+}
+
+TEST_F(ScpiServerTest, LogsTheConnectionItClosesToMakeRoomBeforeTheNewClient) {
+  const std::vector<std::unique_ptr<Client>> silent = test::all_connected(port());
+  Client client(port());
+  ASSERT_THAT(client.query("*IDN?"), idn_reply());
+
+  const std::vector<nlohmann::json> events = server->events();
+
+  // One `listening`, a `connect` for each, and the `disconnect` just before the last of them.
+  ASSERT_EQ(events.size(), 1 + ScpiServer::kMaxClients + 2);
+  const nlohmann::json& disconnect = events[events.size() - 2];
+  EXPECT_EQ(disconnect["event"], "disconnect");
+  EXPECT_EQ(disconnect["peer"], silent.front()->peer());
+  EXPECT_EQ(disconnect["reason"], "made room for a new client");
+  EXPECT_EQ(events.back()["event"], "connect");
+  EXPECT_EQ(events.back()["peer"], client.peer());
+  EXPECT_THAT(server->events_logged_while_socket_open(), testing::IsEmpty());
+}
+
 TEST_F(ScpiServerTest, ClosesAConnectionThatStaysIdle) {
   restart(milliseconds(100));
   Client client(port());

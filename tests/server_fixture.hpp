@@ -251,6 +251,13 @@ class Client {
   /// The port of this end of the connection.
   [[nodiscard]] std::uint16_t local_port() const { return socket_.local_endpoint().port(); }
 
+  /// This client as the server's log names it.
+  [[nodiscard]] std::string peer() const {
+    std::ostringstream text;
+    text << socket_.local_endpoint();
+    return text.str();
+  }
+
   /// How many bytes have arrived that nothing has read yet, without reading them.
   [[nodiscard]] std::size_t unread() const { return socket_.available(); }
 
@@ -320,7 +327,38 @@ std::vector<std::unique_ptr<C>> all_admitted(std::uint16_t port) {
   return clients;
 }
 
+/// ScpiServer::kMaxClients raw connections, oldest first, that have each sent `bytes`. They hold
+/// every slot.
+inline std::vector<std::unique_ptr<Client>> all_connected(std::uint16_t port,
+                                                          std::string_view bytes = "") {
+  std::vector<std::unique_ptr<Client>> clients;
+  for (std::size_t i = 0; i < ScpiServer::kMaxClients; ++i) {
+    clients.push_back(std::make_unique<Client>(port));
+    clients.back()->send(bytes);
+  }
+  return clients;
+}
+
+/// The peers of `events`, in order, as the log names them.
+inline std::vector<std::string> peers_of(const std::vector<nlohmann::json>& events) {
+  std::vector<std::string> peers;
+  std::ranges::transform(events, std::back_inserter(peers), [](const nlohmann::json& event) {
+    return event["peer"].get<std::string>();
+  });
+  return peers;
+}
+
 /// Matches the reply to `*IDN?`, which shows that a line ran and the connection works.
 inline auto idn_reply() { return testing::Optional(testing::StartsWith("OpenScope,")); }
+
+/// `all_connected`, once each has also answered `*IDN?`, so every line in `bytes` has run.
+inline std::vector<std::unique_ptr<Client>> all_answering(std::uint16_t port,
+                                                          std::string_view bytes) {
+  std::vector<std::unique_ptr<Client>> clients = all_connected(port, bytes);
+  for (const std::unique_ptr<Client>& client : clients) {
+    EXPECT_THAT(client->query("*IDN?"), idn_reply());
+  }
+  return clients;
+}
 
 }  // namespace openscope::test

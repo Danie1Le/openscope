@@ -64,6 +64,13 @@ class Connection : public std::enable_shared_from_this<Connection> {
   /// Whether the socket is closed, so the connection no longer counts toward the client limit.
   [[nodiscard]] bool closed() const { return state_ == State::kClosed; }
 
+  /// Whether a client is using the instrument through the connection; while not, the server may
+  /// close it to make room for a new client. Its first line that is not empty decides, once, when
+  /// it starts: text (scpi::ascii::is_text), even with a SCPI error, means in use; a line with any
+  /// other byte means never in use, whatever follows. Lines after the first do not count, because
+  /// binary data can hold a line of text by chance. A finished WebSocket upgrade decides nothing.
+  [[nodiscard]] bool in_use() const { return first_line_is_text_.value_or(false); }
+
  protected:
   /// A connection to the client at `peer`, served on `io`, the socket's executor.
   Connection(const ConnectionContext& context, boost::asio::any_io_executor io, std::string peer);
@@ -125,6 +132,8 @@ class Connection : public std::enable_shared_from_this<Connection> {
   /// The client's Session, once opened.
   std::unique_ptr<SessionLink> link_;
   State state_ = State::kOpen;
+  /// Whether the first line that is not empty was text; nullopt until there is one.
+  std::optional<bool> first_line_is_text_;
 };
 
 }  // namespace openscope

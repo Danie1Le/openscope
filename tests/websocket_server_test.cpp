@@ -28,6 +28,7 @@
 #include <nlohmann/json.hpp>  // IWYU pragma: keep (the definition of json)
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -39,6 +40,8 @@
 #include "instrument_fixture.hpp"
 #include "openscope/instrument.hpp"
 #include "openscope/server/connection.hpp"
+#include "openscope/server/json_log.hpp"
+#include "openscope/server/scpi_server.hpp"
 #include "openscope/server/server_options.hpp"
 #include "scpi_session.hpp"
 #include "server_fixture.hpp"
@@ -87,17 +90,22 @@ std::optional<http::response<http::string_body>> http_answer(std::uint16_t port,
   return answered ? std::optional(std::move(response)) : std::nullopt;
 }
 
+/// The request that upgrades a raw connection, with the web display's origin.
+std::string upgrade_request() {
+  return std::format(
+      "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+      "Origin: {}\r\n\r\n",
+      kDisplayOrigin);
+}
+
 /// A WebSocket client on a raw socket that does what a browser never does: it never reads unless
 /// asked, so it neither answers a close frame nor takes a reply off the wire.
 class RawWebSocket {
  public:
-  /// Connects to `port` and upgrades, with the web display's origin.
+  /// Connects to `port` and upgrades.
   explicit RawWebSocket(std::uint16_t port) : client_(port) {
-    client_.send(std::format(
-        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
-        "Origin: {}\r\n\r\n",
-        kDisplayOrigin));
+    client_.send(upgrade_request());
     // The 101 answer ends at an empty line.
     for (std::optional<std::string> line = client_.read_line(); line && line != "\r";
          line = client_.read_line()) {
@@ -533,6 +541,70 @@ TEST_F(WebSocketServerTest, RefusesAConnectionBeyondTheClientLimit) {
   EXPECT_EQ(first_event(server->events(), "refuse")["reason"], "too many clients");
   clients.pop_back();  // Disconnecting frees a slot.
   EXPECT_THAT(test::admitted<WebSocketClient>(port())->query("*IDN?"), idn_reply());
+}
+
+TEST_F(WebSocketServerTest, ConnectionsThatNeverUpgradeDoNotKeepANewClientOut) {
+  const std::vector<std::unique_ptr<Client>> silent =
+      test::all_connected(port(), "GET / HTTP/1.1\r\n");
+
+  WebSocketClient client(port());
+
+  EXPECT_THAT(client.query("*IDN?"), idn_reply());
+  const std::vector<nlohmann::json> events = server->events();
+  EXPECT_EQ(test::peers_of(events_named(events, "refuse")), std::vector{silent.front()->peer()});
+  EXPECT_EQ(first_event(events, "refuse")["reason"], "made room for a new client");
+}
+
+// The server runs only inside `poll`, so the request and the new client are both there when it
+// looks: it answers the upgrade, closes that connection for the new client, and only then sees the
+// upgrade end.
+TEST_F(WebSocketServerTest, AConnectionClosedAsItsUpgradeEndsOpensNoSession) {
+  std::ostringstream log_text;
+  JsonLog log(log_text);
+  boost::asio::io_context io;
+  const ScpiServer stepped(io, instrument, websocket_options(), log);
+  const std::vector<std::unique_ptr<Client>> silent = test::all_connected(stepped.port());
+  io.poll();
+  silent.front()->send(upgrade_request());
+  const Client ninth(stepped.port());
+
+  io.poll();
+
+  EXPECT_EQ(silent.front()->read_line(), "HTTP/1.1 101 Switching Protocols\r");
+  const std::vector<nlohmann::json> events = test::parse_events(log_text.str());
+  EXPECT_EQ(test::peers_of(events_named(events, "refuse")), std::vector{silent.front()->peer()});
+  EXPECT_THAT(events_named(events, "connect"), testing::IsEmpty());
+}
+
+// The rule is the TCP server's: a finished upgrade is not a line.
+TEST_F(WebSocketServerTest, UpgradedConnectionsThatHaveRunNoLineDoNotKeepANewClientOut) {
+  std::vector<std::unique_ptr<WebSocketClient>> silent;
+  while (silent.size() < ScpiServer::kMaxClients) {
+    silent.push_back(std::make_unique<WebSocketClient>(port()));
+    ASSERT_TRUE(silent.back()->upgraded());
+  }
+
+  WebSocketClient client(port());
+
+  EXPECT_THAT(client.query("*IDN?"), idn_reply());
+  EXPECT_TRUE(silent[0]->closed_by_server());
+  EXPECT_THAT(silent[1]->query("*IDN?"), idn_reply());
+  EXPECT_EQ(server->first_logged("disconnect")["reason"], "made room for a new client");
+}
+
+// Also the TCP server's rule: the first line decides, and this one is not text.
+TEST_F(WebSocketServerTest, ATextLineAfterAFirstLineThatIsNotTextDoesNotKeepTheSlot) {
+  std::vector<std::unique_ptr<WebSocketClient>> clients;
+  while (clients.size() < ScpiServer::kMaxClients) {
+    clients.push_back(std::make_unique<WebSocketClient>(port()));
+    clients.back()->send("\x01");
+    ASSERT_THAT(clients.back()->query("*IDN?"), idn_reply());
+  }
+
+  WebSocketClient ninth(port());
+
+  EXPECT_THAT(ninth.query("*IDN?"), idn_reply());
+  EXPECT_TRUE(clients.front()->closed_by_server());
 }
 
 TEST_F(WebSocketServerTest, ClosesAConnectionThatStaysIdle) {

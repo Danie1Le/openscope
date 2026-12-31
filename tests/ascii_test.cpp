@@ -21,6 +21,12 @@ TEST(AsciiTest, CharacterClassesCoverExactlyTheirRanges) {
   EXPECT_FALSE(is_space('!') || is_space('\x7F') || is_space('\x80') || is_space('\xFF'));
 }
 
+TEST(AsciiTest, TextIsPrintableAsciiSpacesAndTabs) {
+  EXPECT_TRUE(is_text(' ') && is_text('A') && is_text('~') && is_text('\t'));
+  EXPECT_FALSE(is_text('\0') || is_text('\b') || is_text('\n') || is_text('\r'));
+  EXPECT_FALSE(is_text('\x1F') || is_text('\x7F') || is_text('\x80') || is_text('\xFF'));
+}
+
 TEST(AsciiTest, ToUpperUpperCasesAsciiLettersOnly) {
   EXPECT_EQ(to_upper("Chan2:scal_x?"), "CHAN2:SCAL_X?");
   EXPECT_EQ(to_upper(""), "");
