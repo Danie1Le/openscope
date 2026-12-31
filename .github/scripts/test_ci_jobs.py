@@ -38,6 +38,7 @@ class JobsForTest(unittest.TestCase):
             "fuzz/corpus/session": {"fuzz", "format"},
             "bench/live_run.cpp": {"benchmark", "format"},
             "tools/coverage_gate.py": {"build-test"},
+            "packaging/package.sh": set(),
             ".clang-tidy": {"clang-tidy"},
             ".clang-format": {"clang-tidy", "format"},
         }

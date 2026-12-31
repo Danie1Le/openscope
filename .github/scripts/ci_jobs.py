@@ -37,6 +37,7 @@ MAP = {
     "fuzz/": {"fuzz", "format"},  # Only the fuzz preset adds this directory.
     "bench/": {"benchmark", "format"},  # Only the benchmark preset adds this directory.
     "tools/": {"build-test"},  # The coverage gate and its tests.
+    "packaging/": set(),  # Only release-build.yml reads it.
     ".clang-tidy": {"clang-tidy"},
     ".clang-format": {"clang-tidy", "format"},  # .clang-tidy names it (FormatStyle: file).
 }

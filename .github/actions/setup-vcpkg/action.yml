@@ -1,12 +1,18 @@
 name: Set up vcpkg
 description: >
   Fetches vcpkg at the builtin-baseline commit from vcpkg.json, exports VCPKG_ROOT for later
-  steps, and restores vcpkg's binary cache.
+  steps, and restores vcpkg's binary cache unless told not to.
+
+inputs:
+  cache:
+    description: Restore and save the binary cache; `false` builds every package from source.
+    default: "true"
 
 runs:
   using: composite
   steps:
     - name: Restore vcpkg binary cache
+      if: inputs.cache == 'true'
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~/.cache/vcpkg/archives
