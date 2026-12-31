@@ -1,0 +1,118 @@
+name: Release build
+
+# Builds and tests the files of a release, on demand only. It publishes nothing and could not: its
+# token only reads. The release is made by hand, from the files in the `release-files` artifact.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      matrix: &architectures
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    # Each entry sets the one named after it: the archive's line of SHA256SUMS.
+    outputs:
+      x86_64: ${{ steps.sum.outputs.x86_64 }}
+      arm64: ${{ steps.sum.outputs.arm64 }}
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # No cache here, and no npm or pip: jobs that run other people's packages can write to a
+      # cache, and what they leave there must not reach a published binary.
+      - uses: ./.github/actions/setup-vcpkg
+        with:
+          cache: false
+      # GCC's own libraries are linked in, so the engine runs where they are missing or older.
+      - run: cmake --preset release -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+      - run: cmake --build --preset release
+      - run: ctest --preset release
+      - run: packaging/package.sh
+      - id: sum
+        run: echo "${{ matrix.arch }}=$(sha256sum openscope-engine-*.tar.gz)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openscope-engine-${{ matrix.arch }}
+          path: openscope-engine-*.tar.gz
+          if-no-files-found: error
+
+  clean-system:
+    name: Clean ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+        image: ["ubuntu:24.04", "debian:13"]
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: openscope-engine-${{ matrix.arch }}
+      - run: packaging/check_archive.sh openscope-engine-*.tar.gz ${{ matrix.image }}
+
+  python-suite:
+    # A job of its own because it runs pip: it gets the archive only after the build has ended.
+    name: Python suite (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: *architectures
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: openscope-engine-${{ matrix.arch }}
+          path: release
+      - run: tar -xzf release/openscope-engine-*.tar.gz -C release --strip-components=1
+      - name: pytest
+        working-directory: python
+        env:
+          OPENSCOPE_ENGINE_PATH: ${{ github.workspace }}/release/openscope-engine
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements-dev.txt -e .
+          "$RUNNER_TEMP/venv/bin/pytest" -ra
+
+  release-files:
+    name: Release files
+    needs: [build, clean-system, python-suite]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: openscope-engine-*
+          merge-multiple: true
+      # The sums come from the build jobs, so an archive that changed after its build fails here.
+      - name: Write SHA256SUMS and check the archives against it
+        env:
+          X86_64: ${{ needs.build.outputs.x86_64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
+        run: |
+          printf '%s\n' "${X86_64:?no sum}" "${ARM64:?no sum}" > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          mkdir release
+          cut -c67- SHA256SUMS | xargs mv -t release
+          mv SHA256SUMS release/
+          { echo '### Release files'; echo '```'; ls -l release; cat release/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-files
+          path: release/
