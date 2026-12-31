@@ -289,8 +289,8 @@ TEST_F(ScpiServerTest, RefusesAConnectionBeyondTheClientLimit) {
   EXPECT_THAT(test::admitted<Client>(port())->query("*IDN?"), idn_reply());
 }
 
-// Two binary messages a browser sent to a TCP port, as captured. The first has one `\n` in it. The
-// second has three, and the last line they end is text by chance: `$n`.
+// Two binary messages with a line end inside them. The first has one; the second has three, and the
+// last line they end is text by chance: `$n`.
 constexpr std::string_view kBinary =
     "\x00\x64\x00\x01\x00\x50\x21\x12\xa4\x42\x4a\x6d\x5a\x38\x35\x54\x68\x54\x5a\x2f\x4d\x78"
     "\x00\x06\x00\x0a\x52\x55\x4e\x31\x78\x3a\x77\x34\x45\x6b\x00\x00\xc0\x57\x00\x04\x00\x00"
