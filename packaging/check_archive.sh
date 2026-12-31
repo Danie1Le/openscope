@@ -44,7 +44,8 @@ for _ in {1..20}; do
 done
 expect "*IDN?" "${identity:-}" "OpenScope,OS-4,000001,$version"
 expect "GCC libraries in the container" \
-  "$(docker exec "$container" find /usr/lib -name 'libstdc++*' -o -name 'libgcc_s*')" ""
+  "$(docker exec "$container" find /usr/lib -name 'libstdc++*' -o -name 'libgcc_s*' ||
+    echo "a failed search")" ""
 expect "*RST" "$(ask '*RST;:SYST:ERR?')" '0,"No error"'
 expect "A Single" "$(ask 'SOUR1:FREQ 2000;:SINGle;*OPC?;:SYST:ERR?')" '1;0,"No error"'
 frequency=$(ask 'MEAS:FREQ? CHAN1')
