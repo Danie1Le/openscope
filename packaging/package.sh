@@ -68,8 +68,8 @@ licenses() {
   # be linked with them under its own license, and names the GPL without its text.
   section "GCC's runtime libraries, libstdc++ and libgcc" < /usr/share/doc/gcc-14-base/copyright
   section "GNU General Public License, version 3" < /usr/share/common-licenses/GPL-3
-  # The years in this header cover those in libstdc++'s other headers.
-  notice 'Copyright (c) 1994' /usr/include/c++/14/bits/stl_function.h |
+  # This header has all the years; most others have fewer.
+  notice 'Copyright (c) 1994' /usr/include/c++/14/bits/stl_bvector.h |
     section "The Standard Template Library, which libstdc++ is derived from"
   # Debian's file leaves this one out; the text is from fast_float.h in GCC's source.
   section "fast_float, in libstdc++" < packaging/fast_float-LICENSE.txt
