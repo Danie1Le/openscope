@@ -56,14 +56,20 @@ licenses() {
   grep -rhoE 'SPDX-FileCopyrightText: .*' "$vcpkg/include/nlohmann" | sort -u |
     section "nlohmann-json: the copyright lines in its files, all under the MIT license above"
   section "Boost" < "$vcpkg/share/boost-asio/copyright"
-  notice 'Copyright (C) .* Jean-loup' "$vcpkg/include/boost/beast/zlib/detail/deflate_stream.hpp" |
+  local beast=$vcpkg/include/boost/beast
+  notice 'Copyright (C) .* Jean-loup' "$beast/zlib/detail/deflate_stream.hpp" |
     section "zlib, which the deflate code of Boost.Beast is derived from"
+  notice 'Copyright (C) .* Nyffenegger' "$beast/core/detail/base64.ipp" |
+    section "The base64 code that Boost.Beast's is derived from"
+  notice 'Copyright (c) .* Orson Peters' "$beast/core/detail/chacha.hpp" |
+    section "The ChaCha code that Boost.Beast's is derived from"
 
   # libstdc++ and libgcc. Debian's file has the GCC Runtime Library Exception, which lets a program
   # be linked with them under its own license, and names the GPL without its text.
   section "GCC's runtime libraries, libstdc++ and libgcc" < /usr/share/doc/gcc-14-base/copyright
   section "GNU General Public License, version 3" < /usr/share/common-licenses/GPL-3
-  notice 'Copyright (c) 1994' /usr/include/c++/14/bits/stl_vector.h |
+  # The years in this header cover those in libstdc++'s other headers.
+  notice 'Copyright (c) 1994' /usr/include/c++/14/bits/stl_function.h |
     section "The Standard Template Library, which libstdc++ is derived from"
   # Debian's file leaves this one out; the text is from fast_float.h in GCC's source.
   section "fast_float, in libstdc++" < packaging/fast_float-LICENSE.txt
