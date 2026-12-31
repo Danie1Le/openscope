@@ -10,12 +10,14 @@ from types import TracebackType
 from typing import Any, NamedTuple, Self, overload
 
 from openscope_client.errors import (
+    MAX_ENTRY_BYTES,
     NO_ERROR,
     ErrorEntry,
     ProtocolError,
     ScpiError,
     parse_error_entry,
     parsed_reply,
+    starts_error_entry,
 )
 from openscope_client.transport import SocketStream, Stream, block_payload
 
@@ -531,10 +533,8 @@ class OpenScope:
             stream.write(sent)
             # A line that fails sends no reply, so the first response may be the check's.
             response = stream.read_response()
-            entry = parse_error_entry(response)
-            reply = None if entry is not None else response
-            if entry is None:
-                entry = _error_entry(stream.read_response())
+            reply = None if starts_error_entry(response) else response
+            entry = _error_entry(response if reply is None else stream.read_response())
             errors: list[ErrorEntry] = []
             while entry.code != NO_ERROR.code:
                 if len(errors) == _QUEUE_DEPTH:
@@ -571,7 +571,10 @@ def _next_error(stream: Stream) -> ErrorEntry:
 def _error_entry(response: bytes) -> ErrorEntry:
     entry = parse_error_entry(response)
     if entry is None:
-        raise ProtocolError(f"expected an error-queue entry, got {response[:40]!r}")
+        raise ProtocolError(
+            f"expected an error-queue entry of at most {MAX_ENTRY_BYTES} bytes, "
+            f"got {response[:40]!r}"
+        )
     return entry
 
 

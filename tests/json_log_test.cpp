@@ -33,11 +33,30 @@ TEST(JsonLogTest, EscapesTextAndReplacesInvalidUtf8) {
   std::ostringstream out;
   JsonLog log(out);
 
-  log.write("error", {{"error", "a\"b\nc\xff"}});
+  log.write("error", {{"error", "a\"b\nc\xff"}, {"cut", "\xe2\x82-\xe2\x82"}});
 
   const std::string text = out.str();
   EXPECT_EQ(text.find('\n'), text.size() - 1);
-  EXPECT_EQ(nlohmann::json::parse(text)["error"], "a\"b\nc\xef\xbf\xbd");  // U+FFFD
+  const nlohmann::json event = nlohmann::json::parse(text);
+  EXPECT_EQ(event["error"], "a\"b\nc\xef\xbf\xbd");  // U+FFFD
+  // One for each character cut short, not one a byte.
+  EXPECT_EQ(event["cut"], "\xef\xbf\xbd-\xef\xbf\xbd");
+}
+
+// A terminal acts on DEL and on the C1 controls (U+0080 to U+009F), so a log read there must not
+// hold them as they came from a client.
+TEST(JsonLogTest, WritesCharactersOutsidePrintableAsciiAsEscapes) {
+  std::ostringstream out;
+  JsonLog log(out);
+  const std::string origin = "\x7f\xc2\x9b\xc3\xa9\xf0\x9f\x98\x80";  // DEL, U+9B, U+E9, U+1F600
+
+  log.write("refuse", {{"origin", origin}, {"invalid", "\xff"}});
+
+  const std::string text = out.str();
+  EXPECT_THAT(text, testing::EndsWith(R"("origin":"\u007f\u009b\u00e9\ud83d\ude00",)"
+                                      R"("invalid":"\ufffd"})"
+                                      "\n"));
+  EXPECT_EQ(nlohmann::json::parse(text)["origin"], origin);
 }
 
 }  // namespace
