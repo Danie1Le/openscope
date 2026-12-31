@@ -108,6 +108,10 @@ void WebSocketConnection::refuse_origin() {
 }
 
 void WebSocketConnection::serve() {
+  // The upgrade may have finished, its handler queued, just before the connection was closed.
+  if (ending()) {
+    return;
+  }
   // Bytes after the upgrade request are no message: a client must wait for the upgrade's answer
   // before it sends one (RFC 6455, 4.1).
   buffer_.clear();
