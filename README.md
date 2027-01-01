@@ -20,6 +20,20 @@ Further reading:
 - [`docs/adr/`](docs/adr/): the main design decisions
 - [`docs/scpi-reference.md`](docs/scpi-reference.md): the SCPI grammar, error codes and commands
 
+## Download
+
+[Release v0.1.0](https://github.com/Danie1Le/openscope/releases/tag/v0.1.0) has the engine ready built for Linux on x86-64 and arm64, so you can try it without a compiler or vcpkg. It needs glibc 2.38 or later, such as Ubuntu 24.04 or Debian 13. On Windows, run the x86-64 file in WSL.
+
+```sh
+curl -LO https://github.com/Danie1Le/openscope/releases/download/v0.1.0/openscope-engine-v0.1.0-linux-x86_64.tar.gz
+curl -LO https://github.com/Danie1Le/openscope/releases/download/v0.1.0/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS   # must say OK
+tar -xzf openscope-engine-v0.1.0-linux-x86_64.tar.gz
+openscope-engine-v0.1.0-linux-x86_64/openscope-engine   # 127.0.0.1:5025, Ctrl+C stops it
+```
+
+On arm64, write `arm64` in place of `x86_64`. [Running the engine](#running-the-engine) has the options. The engine has no authentication, so keep it on `127.0.0.1`, the default.
+
 ## Build and test
 
 Requirements:
